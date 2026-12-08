@@ -28,6 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/CyNNL
+          token: ${{ secrets.CYNNL_READ_TOKEN || github.token }}
           path: CyNNL
 
       - name: Install Ninja (Linux)
@@ -65,6 +66,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/CyNNL
+          token: ${{ secrets.CYNNL_READ_TOKEN || github.token }}
           path: CyNNL
 
       - name: Install Vulkan Loader, Mesa Lavapipe & Validation Layers
