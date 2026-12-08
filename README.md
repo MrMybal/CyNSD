@@ -1,140 +1,145 @@
-# CyNSD — Cy Neural Skinning Deformer
+<table width="100%">
+  <tr>
+    <td width="300" align="left" valign="top">
+      <a href="Documentation/Documentation.html#/en/overview">Manual</a><br>
+      <a href="https://github.com/MrMybal/CyNSD">Repository</a><br><br>
+      <sub>README</sub><br>
+      <a href="README.md">English</a> · <a href="README.fr.md">Français</a>
+    </td>
+    <td width="400" align="center" valign="middle">
+      <strong>CyNSD</strong><br>
+      <sub>Cy Neural Skinning Deformer</sub>
+    </td>
+    <td width="300" align="right" valign="top">
+      <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.1.0</strong></a><br><strong>SOURCE DISTRIBUTION</strong></p>
+      <p><sub>C++20 · CPU / Vulkan</sub></p>
+    </td>
+  </tr>
+</table>
 
-Real-time muscle, volume and wrinkle deformation on top of linear blend or dual-quaternion skinning,
-learned offline from any non-linear reference (simulation, sculpted shapes, a rig evaluator) and
-evaluated on the GPU in a fraction of a millisecond. Engine-agnostic, C++20 + Slang + Vulkan 1.3/1.4,
-MIT, one dependency: [CyNNL 0.4](../CyNNL).
+<h1 align="center">CyNSD — Cy Neural Skinning Deformer</h1>
 
-* **Mode 1 — NeuralPca**: one small MLP per character (6D joint rotations -> K PCA weights,
-  K ∈ {16, 32, 64, 128}) and one compute pass that rebuilds the rest-space corrections from an FP16
-  basis, skins them (LBS or DQS), updates normals and tangents and writes straight into the engine's
-  vertex buffer (raster and BLAS refit ready). 16 characters share one MLP batch and one dispatch.
-* **Mode 2 — PerVertexResidual**: the network is evaluated per vertex inside the deform shader
-  (`cynnlEvalInline`), no basis in memory.
-* **`.cynsd`**: versioned, CRC32-protected asset (active bones, FP16 basis, optional sparse vertex map,
-  the `.cynnl` network, validation metrics in mm). No Vulkan in the core library.
-* **Baker**: randomized SVD in pure C++20, CyNNL training on the CPU or the GPU, validation on unseen
-  poses, CLI `cynsd-bake`. A built-in torso + arm + sleeve character (10k-100k vertices) with a
-  non-linear reference solver (biceps bulge, exact volume preservation at the joints, directional
-  sleeve folds) makes everything testable without external data.
+Real-time muscle, volume and wrinkle corrections for engine and animation-tool developers. Learn from non-linear reference meshes offline, then evaluate on the CPU or with C++20, Slang and Vulkan 1.3/1.4 through CyNNL 0.4.0.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/FORMAT.md](docs/FORMAT.md).
+> **Source distribution · 0.1.0**
+>
+> Build the library and command-line tools from source. Read the [version notes and limitations](VERSION.md) and [issue tracker](https://github.com/MrMybal/CyNSD/issues) before integrating a character.
 
-## Results (RTX 3090, `cynsd-bench`)
+## What CyNSD provides
 
-Built-in torso + arm + sleeve character, GPU bake (`tiny` preset, 400 training poses, 200 at 100k),
-errors on 32 unseen poses against the non-linear reference. GPU timestamps (median of 200 iterations,
-best of 5 rounds); the output is a device-local interleaved vertex buffer (position + normal + tangent).
-`MLP` is one CyNNL batch for all characters (CoopVec), `deform` is `cynsd_deform.slang`.
+A small network predicts corrections from local joint rotations. CyNSD applies them in rest space before LBS or DQS, then updates positions, normals and tangents. Bake one asset per character type and share it across instances of the same rig. The host engine keeps ownership of its device, command buffers and vertex buffers.
 
-| vertices | K | chars | MLP (ms) | deform (ms) | total (ms) | per char (ms) | CPU 1 char (ms) | mean / max error mm (LBS) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| 10k | 32 | 1 | 0.025 | 0.012 | 0.037 | 0.037 | 0.34 | 0.21 / 4.6 (7.80 / 87.3) |
-| 10k | 32 | 16 | 0.045 | 0.039 | 0.085 | 0.005 | - | 0.21 / 4.6 (7.80 / 87.3) |
-| 10k | 64 | 1 | 0.048 | 0.030 | 0.078 | 0.078 | 0.30 | 0.21 / 3.6 (7.80 / 87.3) |
-| 10k | 64 | 16 | 0.049 | 0.055 | 0.104 | 0.007 | - | 0.21 / 3.6 (7.80 / 87.3) |
-| 50k | 32 | 1 | 0.044 | 0.037 | 0.081 | 0.081 | 0.96 | 0.23 / 5.1 (7.78 / 87.3) |
-| 50k | 32 | 16 | 0.045 | 0.173 | 0.218 | 0.014 | - | 0.23 / 5.1 (7.78 / 87.3) |
-| 50k | 64 | 1 | 0.046 | 0.057 | 0.103 | 0.103 | 1.79 | 0.24 / 4.0 (7.78 / 87.3) |
-| 50k | 64 | 16 | 0.047 | 0.249 | 0.296 | 0.019 | - | 0.24 / 4.0 (7.78 / 87.3) |
-| 100k | 32 | 1 | 0.045 | 0.066 | 0.111 | 0.111 | 2.17 | 0.35 / 6.5 (7.78 / 87.3) |
-| 100k | 32 | 16 | 0.046 | 0.328 | 0.374 | 0.023 | - | 0.35 / 6.5 (7.78 / 87.3) |
-| 100k | 64 | 1 | 0.046 | 0.107 | 0.154 | 0.154 | 3.94 | 0.36 / 6.3 (7.78 / 87.3) |
-| 100k | 64 | 16 | 0.048 | 0.502 | 0.550 | 0.034 | - | 0.36 / 6.3 (7.78 / 87.3) |
+- **NeuralPca:** one MLP per character predicts 16/32/64/128 PCA weights; one compute pass reconstructs an FP16 corrective basis and skins the result. A batch of 16 characters shares inference and basis reads.
+- **PerVertexResidual:** evaluate a network per vertex inside the deform shader with `cynnlEvalInline`; no PCA basis is stored.
+- **Portable assets:** versioned, CRC32-protected `.cynsd` files contain the skeleton, active bones, optional sparse map, basis, network and validation metrics. The core library needs no Vulkan.
+- **Offline baker:** randomized SVD in C++20, CPU/GPU training and held-out validation. The CLI includes a torso + arm + sleeve rig with muscle bulge, joint volume preservation and directional folds. Custom characters use `bakeDeformer`.
 
-* The deform pass of a 50k-vertex character with K = 64 takes 0.057 ms; the MLP cost (~0.045 ms) is
-  almost independent of the number of characters, so 16 characters cost 0.02 ms each.
-* Accuracy: 21x to 38x lower mean error than plain LBS (7.8 mm -> 0.21-0.36 mm, max 87 mm -> 4-6 mm).
-* VRAM per character type: FP16 basis 18.9 MiB (50k, K = 32) / 37.2 MiB (50k, K = 64) / 74.5 MiB
-  (100k, K = 64), network 31-42 KiB, i.e. 8-16 % of the 400 raw FP32 training poses it reproduces.
-* Mode 2 (per-vertex network, no basis): 0.32 ms (10k) / 0.94 ms (50k) per character, mean error
-  1.9 mm: 10x more arithmetic for a 4x less accurate result on this character, a reference path.
-* Bake time on the GPU: about 1 s of training for 50k vertices (+ PCA and validation on the CPU).
+### Reference performance
 
-`cynsd-bench --dump-meshes DIR` exports one strong pose (126° elbow flexion, 74° wrist twist) of the
-50k character: `lbs_only.obj` 12.4 mm mean error against `gt_pose.obj`, `cynsd_deformed.obj` (read
-back from the GPU) 0.28 mm.
+Existing `cynsd-bench` measurements on an RTX 3090, built-in character, tiny GPU bake and 32 unseen validation poses:
 
-## Building
+| Vertices | K | Characters | Total GPU (ms) | Per character (ms) | Mean / max error (mm) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50k | 64 | 1 | 0.103 | 0.103 | 0.24 / 4.0 |
+| 50k | 64 | 16 | 0.296 | 0.019 | 0.24 / 4.0 |
+| 100k | 64 | 16 | 0.550 | 0.034 | 0.36 / 6.3 |
 
-Requirements: CMake ≥ 3.23, Ninja, a C++20 compiler (MSVC 2022, Clang 17+, GCC 13+), CyNNL 0.4.0 next
-to this repository (`../CyNNL`, or `-DCYNNL_DIR=...`, or an installed package with
-`-DCYNSD_USE_INSTALLED_CYNNL=ON`). The Vulkan build also needs a Vulkan 1.3 loader; `slangc` is found
-or downloaded by CyNNL.
+Plain LBS mean error was about 7.8 mm. These figures describe the demonstration rig and hardware. See the [complete measurements and methodology](Documentation/Documentation.html#/en/benchmarks).
 
-```powershell
-cmake --preset cpu-release              # headless: zero Vulkan, zero Slang (CI)
+---
+
+## Installation
+
+CyNSD is a source library with a baker and benchmark CLI. The core runs without Vulkan; the GPU runtime requires a compatible Vulkan loader/driver. No standalone graphical application is provided.
+
+Clone the sources, build a preset below, then open `Documentation/Documentation.html` directly in a browser. Keep the entire `Documentation/` folder together. The English/French reader uses **CyDoc 0.2.0** and needs no server, Node.js or network at reading time. GitHub displays HTML files as source; open the cloned file locally to use the reader.
+
+## Source, build and required libraries
+
+### Requirements
+
+- C++20 compiler: MSVC 2022, Clang 17+ or GCC 13+; Ninja.
+- **CMake 3.25+ for the supplied presets** (schema 6); 3.23+ for direct configuration.
+- [CyNNL 0.4.0](https://github.com/MrMybal/CyNNL) in `../CyNNL`, another path selected with `CYNNL_DIR`, or an installed package selected with `CYNSD_USE_INSTALLED_CYNNL=ON`.
+- For Vulkan: development headers and a Vulkan 1.3 loader/driver; CyNNL finds or downloads `slangc`.
+- For tests: doctest, reused from CyNNL's `third_party` or supplied as a package/`CYNSD_DOCTEST_DIR`.
+
+### Get the source
+
+~~~sh
+git clone https://github.com/MrMybal/CyNNL.git
+git clone https://github.com/MrMybal/CyNSD.git
+cd CyNSD
+~~~
+
+### Build and run
+
+Use an x64 MSVC developer environment on Windows.
+
+~~~sh
+cmake --preset cpu-release
 cmake --build --preset cpu-release
 ctest --preset cpu-release
-```
+~~~
 
-```powershell
-cmake --preset vk-release               # + cynsd::vk, Slang programs, Vulkan tests, benchmark
-cmake --build --preset vk-release
-ctest --preset vk-release
-```
+For Vulkan, use `vk-release` in all three commands. Debug presets are `cpu-debug` and `vk-debug`. Options include `CYNSD_ENABLE_VULKAN`, `CYNSD_EMBED_SPIRV`, `CYNSD_BUILD_BAKE_CLI`, `CYNSD_BUILD_TESTS`, `CYNSD_BUILD_BENCHMARKS`, `CYNSD_WARNINGS_AS_ERRORS` and `CYNSD_INSTALL`. See the [build guide](Documentation/Documentation.html#/en/quickstart) and [CMake integration](Documentation/Documentation.html#/en/integration).
 
-Options: `CYNSD_ENABLE_VULKAN` (ON), `CYNSD_EMBED_SPIRV` (ON), `CYNSD_BUILD_BAKE_CLI`,
-`CYNSD_BUILD_TESTS`, `CYNSD_BUILD_BENCHMARKS`, `CYNSD_WARNINGS_AS_ERRORS`, `CYNSD_INSTALL`.
+Bake the demonstration character on Windows:
 
-## Baking
+~~~powershell
+.\build\vk-release\cynsd-bake.exe --out build/arm.cynsd --backend auto --pca-modes 64 --preset tiny --vertices 50000 --dump-obj build/meshes
+~~~
 
-```powershell
-.\build\vk-release\cynsd-bake.exe --out arm.cynsd --backend auto --pca-modes 64 --preset tiny --vertices 50000 --dump-obj meshes
-```
+Use `./build/vk-release/cynsd-bake` on Linux. For a CPU build select `cpu-release` and `--backend cpu`. The [bake guide](Documentation/Documentation.html#/en/baking) documents settings and custom ground-truth datasets. Link `cynsd::core` for CPU evaluation, `cynsd::bake` for training or `cynsd::vk` for engine GPU integration.
 
-`--backend auto|gpu|cpu`, `--pca-modes 16|32|64|128`, `--preset tiny|balanced`,
-`--mode pca|residual`, `--skinning lbs|dqs`, `--sparse`, `--poses N`, `--validation-poses N`, ...
-(`--help`). For your own characters call `cynsd::bake::bakeDeformer` with the rest mesh, skeleton and
-posed ground truth (`GroundTruthSet`).
+<details>
+<summary>Vulkan frame recording</summary>
 
-## Runtime
+Include `cynsd/vk/vk_session.hpp`. After session creation and completion of the previous work using this frame slot:
 
-```cpp
-#include "cynsd/vk/vk_session.hpp"
+~~~cpp
+session.beginFrame(slot);
+for (uint32_t i = 0; i < characterCount; ++i) {
+    auto st = session.setInstancePose(i, localRotations[i], skinningPalette[i]);
+    if (!st.ok()) return st;
+}
+auto st = session.recordDeform(cmd, characterCount, instanceOutputs, layout);
+if (!st.ok()) return st;
+session.recordOutputBarrier(cmd, VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT,
+                            VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
+~~~
 
-auto asset   = cynsd::loadAsset("arm.cynsd");
-auto session = cynsd::vk::VkNsdSession::create(ctx /* cynnl::vk::VkContext of the engine */, queue,
-                                               commandPool, asset.value(), restMesh, {.maxInstances = 16});
+The host supplies one `InstanceOutput` per character and retains submission, fence and buffer-lifetime responsibilities. See the [complete ownership and synchronization contract](Documentation/Documentation.html#/en/runtime-vulkan). The public `shaders/public/cynsd.slang` module supports integration into an engine's own shader pass.
 
-// per frame (slot = frame index modulo maxFramesInFlight, once its previous work completed)
-session.value().beginFrame(slot);
-for (uint32_t i = 0; i < characters; ++i)
-    session.value().setInstancePose(i, localRotations[i], skinningPalette[i]);
-session.value().recordDeform(cmd, characters, vertexBufferSlices, layout);   // MLP batch + deform pass
-session.value().recordOutputBarrier(cmd, VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT,
-                                    VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
-```
+</details>
 
-`VertexLayout` places FP32 position / normal / tangent at any byte offset of an interleaved or planar
-engine layout. Engines that prefer to deform in their own shaders `import cynsd;`
-(`shaders/public/cynsd.slang`): FP16 basis decoding, LBS / DQS and frame update with the exact C++
-arithmetic. The CPU path (`cynsd::CpuNsdSession`) gives the same results for tools and servers.
-
-## Tests
-
-* `cynsd-tests-cpu` (no Vulkan): CRC32 / format corruption, FP16 packing, Jacobi + randomized PCA
-  (> 99 % explained variance), reference solver (volume, candy wrapper, rigid invariance), global
-  rigid invariance of the corrections, volume preservation vs LBS, CPU bake with validation error
-  more than 5x below LBS, DQS + sparse storage, Mode 2, FP16-emulated inference.
-* `cynsd-tests-vulkan`: deform pass vs CPU from the same coefficients (< 1e-3, measured 3e-5), full
-  GPU pipeline vs CPU (< 1e-3 of the character size, < 0.1 mm), 16 characters in one batch, Mode 2
-  inline network, GPU bake of 20k and 50k vertices with mean error < 1 mm.
-* `ctest` also runs a `cynsd-bake` smoke test. CI: Linux + Windows CPU headless (Release / Debug) and
-  Linux Vulkan on Lavapipe with the validation layers.
-
-## Benchmark
-
-```powershell
-.\build\vk-release\bench\cynsd-bench.exe --report bench.md --dump-meshes meshes
-```
-
-Bakes every configuration on the GPU, then measures GPU timestamps for 10k / 50k / 100k vertices x
-K = 32 / 64 x 1 / 16 characters, the VRAM footprint (FP16 basis + `.cynnl` vs the raw training
-poses), Mode 2, and with `--dump-meshes` writes `rest.obj`, `gt_pose.obj`, `lbs_only.obj`,
-`cynsd_deformed.obj` and a `README.md` with their errors.
+---
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Clean-room implementation: no code, data or shader from other ML
-deformer products.
+CyNSD uses the [MIT license](LICENSE). This is a clean-room implementation; no code, data or shader from another ML deformer product is included.
+
+### Third-party libraries
+
+
+| Library · source | License · terms | Use / scope |
+| --- | --- | --- |
+| [CyNNL 0.4.0](https://github.com/MrMybal/CyNNL) | [MIT](https://github.com/MrMybal/CyNNL/blob/main/LICENSE) | Required core; optional Vulkan inference/training |
+| [volk](https://github.com/zeux/volk) | [MIT](https://github.com/zeux/volk/blob/master/LICENSE.md) | Vulkan function loader through CyNNL; GPU builds |
+| [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers) | [Apache-2.0 OR MIT, per-file terms](https://github.com/KhronosGroup/Vulkan-Headers/blob/main/LICENSE.md) | GPU compilation; preserve individual file notices |
+| [Slang](https://github.com/shader-slang/slang) | [Apache-2.0 with LLVM exception and component notices](https://github.com/shader-slang/slang/blob/master/LICENSE) | Optional GPU shader compiler, found/downloaded by CyNNL |
+| [doctest 2.4.11](https://github.com/doctest/doctest) | [MIT](https://github.com/doctest/doctest/blob/v2.4.11/LICENSE.txt) | Tests only |
+| [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc/tree/v0.2.0) | [MIT](Documentation/DocData/CyDoc.LICENSE.txt) | Distributed offline documentation reader |
+| [marked](https://github.com/markedjs/marked) / [PrismJS](https://github.com/PrismJS/prism) / [esbuild](https://github.com/evanw/esbuild) | [MIT](https://github.com/markedjs/marked/blob/v17.0.1/LICENSE.md) / [MIT](https://github.com/PrismJS/prism/blob/v1.30.0/LICENSE) / [MIT](https://github.com/evanw/esbuild/blob/v0.25.12/LICENSE.md) | CyDoc generation tools; no Node.js required for reading |
+| [TypeScript](https://github.com/microsoft/TypeScript) | [Apache-2.0](https://github.com/microsoft/TypeScript/blob/v5.9.3/LICENSE.txt) | Building CyDoc from source only |
+
+
+Retain full third-party notices when redistributing their components. The table indexes components and their scope; the optional Vulkan driver/SDK distribution retains its own terms. See the [notice index](THIRD_PARTY_NOTICES.md).
+
+## References and links
+
+- [English manual](Documentation/Documentation.html#/en/overview) · [French manual](Documentation/Documentation.html#/fr/overview)
+- [Architecture](docs/ARCHITECTURE.md) · [Asset format](docs/FORMAT.md)
+- [Version notes](VERSION.md)
+- [Source repository](https://github.com/MrMybal/CyNSD) · [Issue tracker](https://github.com/MrMybal/CyNSD/issues)

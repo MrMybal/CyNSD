@@ -10,3 +10,22 @@ out/
 *.cynsd
 *.obj
 compile_commands.json
+
+
+# Local documentation tooling and working records
+.CyDocBuild/node_modules/
+.CyDocBuild/packages/
+.CyDocBuild/internal/
+.CyDocBuild/.tooling/
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+CMakeUserPresets.json
+*.pfx
+*.p12
+*.key
+*.pem
+.codex/
+.agents/

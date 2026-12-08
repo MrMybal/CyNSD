@@ -1,0 +1,27 @@
+# CyNSD 0.1.0
+
+Distribution des sources du Cy Neural Skinning Deformer. La version de la bibliothèque est indépendante du lecteur CyDoc **0.2.0** utilisé pour le manuel.
+
+## Contenu
+
+- Cœur C++20 avec mathématiques de squelette, LBS/DQS, PCA randomisée, inférence CPU et format d’asset version 1 protégé par CRC32.
+- Baker CPU/GPU hors ligne, erreurs sur poses inédites, corrections creuses et personnage de référence torse/bras/manche intégré.
+- Runtime Vulkan 1.3/1.4 et module Slang optionnels, reconstruction de la base PCA FP16, mode résiduel par sommet et instances en lot.
+- Outils de bake/benchmark en ligne de commande, tests CPU/Vulkan, intégration CMake et documentation hors ligne anglais/français.
+
+## Disponibilité et limites
+
+- Compilation depuis les sources ; ce dépôt ne fournit ni application graphique autonome ni plug-in DCC.
+- La CLI prépare le personnage intégré. Fournir les jeux de données des personnages personnalisés à travers l’API C++ de bake.
+- Le réseau accepte jusqu’à 10 os actifs et quatre influences de skinning par sommet. Les nombres de modes PCA sont 16, 32, 64 ou 128.
+- Les assets doivent correspondre au maillage au repos, aux conventions du squelette et au skinning utilisés pour le bake. Le format 1 refuse les sections inconnues et les autres versions.
+- Une session n’est pas thread-safe. Les slots de trames Vulkan et la synchronisation des buffers de sortie relèvent du moteur.
+- Précision et vitesse dépendent du personnage, des données d’apprentissage, du backend et du matériel. Les mesures RTX 3090 publiées décrivent le rig synthétique de référence.
+- Les builds GPU demandent un pilote/loader Vulkan compatible et la compilation Slang. La validation demande aussi les couches de validation.
+- Les presets CMake nécessitent 3.25+ ; la configuration directe accepte 3.23+. L’installation du paquet demande CyNNL installé ; les règles actuelles couvrent bibliothèques, en-têtes et module Slang, sans CLI ni manuel.
+
+## Problèmes et références
+
+Aucune liste de bugs détaillée par livraison n’est maintenue ici. Consulter le [suivi des problèmes](https://github.com/MrMybal/CyNSD/issues) et le [guide de dépannage](Documentation/Documentation.html#/fr/troubleshooting) pour les difficultés d’intégration.
+
+[README](README.fr.md) · [English](VERSION.md) · [Manuel](Documentation/Documentation.html#/fr/overview)
