@@ -29,6 +29,16 @@
 // instance at slice.offset + v * layout.stride. FP32 attributes: position float3, normal float3,
 // tangent float4 (xyz + handedness of the rest tangent). Instances whose slices share a VkBuffer
 // are written by one dispatch. Positions are in the unit of the rest mesh; nothing is normalised.
+//
+// Previous positions (motion vectors, temporal anti-aliasing). With
+// VkNsdSessionCreateInfo::previousPositions, a pass whose layout has a previousStride also writes, in
+// InstanceOutput::previousPositions, the position of every vertex in the previous pose of its instance.
+// The host gives that pose with setInstancePreviousPose(), every frame, for every instance that moved:
+// it knows which character an instance was in the previous frame, the session does not. Without it the
+// previous pose is the current one (no motion: first frame of a character, teleport).
+// The palette of the previous pose is the one of the previous frame, root included, so the difference of
+// the two positions is the whole motion when the palettes hold the world placement. The basis is read
+// once for both poses (Mode 1); Mode 2 evaluates its network twice per vertex.
 
 #pragma once
 
@@ -53,10 +63,16 @@ struct VertexLayout {
     uint32_t positionOffset = 0u;             // float3, kNoAttribute = not written
     uint32_t normalOffset = kNoAttribute;     // float3
     uint32_t tangentOffset = kNoAttribute;    // float4 (needs rest tangents)
+    // Bytes between two vertices in InstanceOutput::previousPositions (12: packed float3, 16: float4
+    // whose w is left alone). 0 = previous positions not written.
+    uint32_t previousStride = 0u;
 };
 
 struct InstanceOutput {
     cynnl::vk::BufferSlice buffer;
+    // float3 position of vertex v in the previous pose at offset + v * VertexLayout::previousStride. May
+    // be in the VkBuffer of `buffer`, interleaved or not, as long as no byte is written twice.
+    cynnl::vk::BufferSlice previousPositions{};
 };
 
 // GPU bone record (80 bytes, mirrors CynsdBone in shaders/public/cynsd.slang).
@@ -74,7 +90,7 @@ struct DeformPush {
     uint32_t vertexCount, activeCount, modeCount, boneCount;
     uint32_t instanceBase, instanceCount, skinning, flags;
     uint32_t stride, positionOffset, normalOffset, tangentOffset;
-    uint32_t coeffStride, reserved0, reserved1, reserved2;
+    uint32_t coeffStride, previousStride, previousBone, previousOffsetBase;
 };
 static_assert(sizeof(DeformPush) == 64, "DeformPush must match CynsdDeformPush");
 
@@ -82,11 +98,11 @@ struct ResidualPush {
     uint32_t vertexCount, activeCount, featureDim, boneCount;
     uint32_t instanceBase, instanceCount, skinning, flags;
     uint32_t stride, positionOffset, normalOffset, tangentOffset;
-    uint32_t networkId, reserved0;
+    uint32_t networkId, featureStride;
     float boxMin[3];
     float boxInvExtent[3];
     float posScale, nrmScale;
-    uint32_t reserved1, reserved2, reserved3, reserved4;
+    uint32_t previousStride, previousBone, previousOffsetBase, reserved0;
 };
 static_assert(sizeof(ResidualPush) == 104, "ResidualPush must match CynsdResidualPush");
 
@@ -97,6 +113,9 @@ struct VkNsdSessionCreateInfo {
     cynnl::ExecutionBackend inferBackend = cynnl::ExecutionBackend::Auto;
     const IShaderBinarySource* shaderSource = nullptr; // nullptr: the SPIR-V embedded in cynsd_vk
     bool checkRestMeshCrc = true;     // reject a rest mesh whose positions differ from the baked one
+    // Keep a previous pose per instance, for VertexLayout::previousStride. Doubles the per-frame
+    // instance data and the MLP batch (one more sample per instance).
+    bool previousPositions = false;
 };
 
 // Device memory of a session (bytes).
@@ -132,11 +151,17 @@ public:
     // Same with precomputed network features (featureDim() floats).
     Status setInstanceFeatures(uint32_t instance, std::span<const float> features,
                                std::span<const Mat3x4> skinningMatrices);
+    // Pose of the same character in the previous frame (VkNsdSessionCreateInfo::previousPositions), before
+    // or after setInstancePose. Forgotten at the next beginFrame: give it again every frame.
+    Status setInstancePreviousPose(uint32_t instance, std::span<const Quat> localRotations,
+                                   std::span<const Mat3x4> skinningMatrices);
+    Status setInstancePreviousFeatures(uint32_t instance, std::span<const float> features,
+                                       std::span<const Mat3x4> skinningMatrices);
 
     // Mode 1: MLP batch of instances [0, instanceCount) -> coefficientBuffer(). No-op in Mode 2.
     Status recordInfer(VkCommandBuffer cmd, uint32_t instanceCount);
     // Deformation of instances [0, instanceCount). Mode 1 reads coefficientBuffer(), or
-    // `coefficientsOverride` ([instance][K] FP32) when it is valid (tests, external MLP).
+    // `coefficientsOverride` when it is valid (tests, external MLP), with the layout of coefficientBuffer().
     Status recordDeformPass(VkCommandBuffer cmd, uint32_t instanceCount, std::span<const InstanceOutput> outputs,
                             const VertexLayout& layout, cynnl::vk::BufferSlice coefficientsOverride = {});
     // recordInfer + barrier + recordDeformPass.
@@ -149,7 +174,8 @@ public:
     [[nodiscard]] uint32_t vertexCount() const noexcept;
     [[nodiscard]] uint32_t featureDim() const noexcept;
     [[nodiscard]] uint32_t maxInstances() const noexcept;
-    [[nodiscard]] cynnl::vk::BufferSlice coefficientBuffer() const noexcept; // Mode 1: [maxInstances][K] FP32
+    // Mode 1: [maxInstances][K] FP32. With previousPositions: [maxInstances][2][K], current then previous.
+    [[nodiscard]] cynnl::vk::BufferSlice coefficientBuffer() const noexcept;
     [[nodiscard]] cynnl::ExecutionBackend inferBackend() const noexcept;
     [[nodiscard]] VkNsdMemoryStats memoryStats() const noexcept;
 

@@ -5,6 +5,9 @@
 // evaluates the CyNNL network inline (cynnlEvalInline, FP16 path) on
 //   [ (p_rest - boxMin) * boxInvExtent , pose features of the instance ]
 // to get the rest-space residual (dp, dn), then skins and writes the vertex like cynsd_deform.
+//
+// CYNSD_PREVIOUS_POSITION (program cynsd_residual_previous): also writes the position of the vertex in
+// the previous pose of the instance, for motion vectors. The network is evaluated a second time.
 
 import cynnl;
 import cynsd;
@@ -30,7 +33,38 @@ import cynsd;
 [[vk::binding(17, 0)]] ByteAddressBuffer gCoopWeights;
 [[vk::binding(18, 0)]] ByteAddressBuffer gCoopBiases;
 
+#ifdef CYNSD_PREVIOUS_POSITION
+[[vk::binding(19, 0)]] RWByteAddressBuffer gOutPrevious;
+#endif
+
 [[vk::push_constant]] CynsdResidualPush pc;
+
+// Network of one vertex for the pose features starting at `firstFeature`.
+void residual(float3 restPos, uint firstFeature, out float3 dp, out float3 dn) {
+    float inVec[CYNNL_MAX_HIDDEN];
+    for (uint i = 0u; i < CYNNL_MAX_HIDDEN; ++i) {
+        inVec[i] = 0.0;
+    }
+    inVec[0] = (restPos.x - pc.boxMinX) * pc.boxInvExtentX;
+    inVec[1] = (restPos.y - pc.boxMinY) * pc.boxInvExtentY;
+    inVec[2] = (restPos.z - pc.boxMinZ) * pc.boxInvExtentZ;
+    for (uint f = 0u; f < pc.featureDim; ++f) {
+        inVec[3u + f] = gFeatures[firstFeature + f];
+    }
+    CynnlInlineBuffers net;
+    net.encodingSlices = gEncSlices;
+    net.gridLevels = gGridLevels;
+    net.encodingParamsFp16 = gEncParamsFp16;
+    net.mlpLayers = gMlpLayers;
+    net.mlpFp16 = gMlpFp16;
+    net.coopLayers = gCoopLayers;
+    net.coopWeights = gCoopWeights;
+    net.coopBiases = gCoopBiases;
+    float outVec[CYNNL_MAX_HIDDEN];
+    cynnlEvalInline(gEvalDesc[0], pc.networkId, net, inVec, outVec);
+    dp = float3(outVec[0], outVec[1], outVec[2]) * pc.posScale;
+    dn = float3(outVec[3], outVec[4], outVec[5]) * pc.nrmScale;
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -47,30 +81,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     float3 dp = float3(0.0);
     float3 dn = float3(0.0);
     if (slot != CYNSD_INVALID_SLOT) {
-        float inVec[CYNNL_MAX_HIDDEN];
-        for (uint i = 0u; i < CYNNL_MAX_HIDDEN; ++i) {
-            inVec[i] = 0.0;
-        }
-        inVec[0] = (restPos.x - pc.boxMinX) * pc.boxInvExtentX;
-        inVec[1] = (restPos.y - pc.boxMinY) * pc.boxInvExtentY;
-        inVec[2] = (restPos.z - pc.boxMinZ) * pc.boxInvExtentZ;
-        uint fBase = inst * pc.featureDim;
-        for (uint f = 0u; f < pc.featureDim; ++f) {
-            inVec[3u + f] = gFeatures[fBase + f];
-        }
-        CynnlInlineBuffers net;
-        net.encodingSlices = gEncSlices;
-        net.gridLevels = gGridLevels;
-        net.encodingParamsFp16 = gEncParamsFp16;
-        net.mlpLayers = gMlpLayers;
-        net.mlpFp16 = gMlpFp16;
-        net.coopLayers = gCoopLayers;
-        net.coopWeights = gCoopWeights;
-        net.coopBiases = gCoopBiases;
-        float outVec[CYNNL_MAX_HIDDEN];
-        cynnlEvalInline(gEvalDesc[0], pc.networkId, net, inVec, outVec);
-        dp = float3(outVec[0], outVec[1], outVec[2]) * pc.posScale;
-        dn = float3(outVec[3], outVec[4], outVec[5]) * pc.nrmScale;
+        residual(restPos, inst * pc.featureStride, dp, dn);
     }
 
     bool hasTangent = (pc.flags & CYNSD_FLAG_TANGENTS) != 0u;
@@ -86,4 +97,18 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     uint vertexByte = gInstanceOffsets[inst] + v * pc.stride;
     cynsdSkinAndStore(gOut, vertexByte, pc.positionOffset, pc.normalOffset, pc.tangentOffset, pc.skinning, b, wts,
                       restPos, restNrm, restTan, hasTangent, dp, dn);
+#ifdef CYNSD_PREVIOUS_POSITION
+    dp = float3(0.0);
+    if (slot != CYNSD_INVALID_SLOT) {
+        residual(restPos, inst * pc.featureStride + pc.featureDim, dp, dn);
+    }
+    uint previousBase = boneBase + pc.previousBone;
+    b[0] = gBones[previousBase + idx.x];
+    b[1] = gBones[previousBase + idx.y];
+    b[2] = gBones[previousBase + idx.z];
+    b[3] = gBones[previousBase + idx.w];
+    uint previousByte = gInstanceOffsets[pc.previousOffsetBase + inst] + v * pc.previousStride;
+    cynsdStoreFloat3(gOutPrevious, previousByte,
+                     cynsdTransformPoint(cynsdVertexTransform(pc.skinning, b, wts), restPos + dp));
+#endif
 }

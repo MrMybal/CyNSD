@@ -8,6 +8,9 @@
 // with M the LBS or DQS blend of the instance's bones, written straight into the engine's vertex
 // buffer (FP32 attributes at the given byte offsets). The coefficients c_r are the outputs of the
 // instance's MLP evaluation (VkNetwork::recordInfer, one sample per instance).
+//
+// CYNSD_PREVIOUS_POSITION (program cynsd_deform_previous): also writes the position of the vertex in
+// the previous pose of the instance, for motion vectors. The basis is read once for both poses.
 
 import cynsd;
 
@@ -23,11 +26,17 @@ import cynsd;
 [[vk::binding(9, 0)]] StructuredBuffer<CynsdBone> gBones;   // [instance][boneCount]
 [[vk::binding(10, 0)]] StructuredBuffer<uint> gInstanceOffsets; // byte offset of each instance in gOut
 [[vk::binding(11, 0)]] RWByteAddressBuffer gOut;
+#ifdef CYNSD_PREVIOUS_POSITION
+[[vk::binding(12, 0)]] RWByteAddressBuffer gOutPrevious;
+#endif
 
 [[vk::push_constant]] CynsdDeformPush pc;
 
 static const uint kGroupSize = 128u;
 groupshared float2 sCoef[CYNSD_INSTANCE_TILE][CYNSD_MAX_MODES + 1u];
+#ifdef CYNSD_PREVIOUS_POSITION
+groupshared float sPreviousCoef[CYNSD_INSTANCE_TILE][CYNSD_MAX_MODES + 1u];
+#endif
 
 [shader("compute")]
 [numthreads(128, 1, 1)]
@@ -44,6 +53,10 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         uint inst = pc.instanceBase + firstLocal + j;
         float c = (r == 0u) ? 1.0 : gCoeffs[inst * pc.coeffStride + (r - 1u)];
         sCoef[j][r] = float2(c * gModeScales[r * 2u], c * gModeScales[r * 2u + 1u]);
+#ifdef CYNSD_PREVIOUS_POSITION
+        float cp = (r == 0u) ? 1.0 : gCoeffs[inst * pc.coeffStride + pc.modeCount + (r - 1u)];
+        sPreviousCoef[j][r] = cp * gModeScales[r * 2u];
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -54,10 +67,16 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     uint slot = ((pc.flags & CYNSD_FLAG_SPARSE) != 0u) ? gSlotMap[v] : v;
     float3 accP[CYNSD_INSTANCE_TILE];
     float3 accN[CYNSD_INSTANCE_TILE];
+#ifdef CYNSD_PREVIOUS_POSITION
+    float3 accPrevious[CYNSD_INSTANCE_TILE];
+#endif
     [ForceUnroll]
     for (uint j = 0u; j < CYNSD_INSTANCE_TILE; ++j) {
         accP[j] = float3(0.0);
         accN[j] = float3(0.0);
+#ifdef CYNSD_PREVIOUS_POSITION
+        accPrevious[j] = float3(0.0);
+#endif
     }
     if (slot != CYNSD_INVALID_SLOT) {
         bool withNormals = (pc.flags & CYNSD_FLAG_NORMAL_BASIS) != 0u;
@@ -74,6 +93,9 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
                     if (withNormals) {
                         accN[j] += c.y * bn;
                     }
+#ifdef CYNSD_PREVIOUS_POSITION
+                    accPrevious[j] += sPreviousCoef[j][r] * bp;
+#endif
                 }
             }
         }
@@ -99,6 +121,16 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             uint vertexByte = gInstanceOffsets[inst] + v * pc.stride;
             cynsdSkinAndStore(gOut, vertexByte, pc.positionOffset, pc.normalOffset, pc.tangentOffset, pc.skinning, b,
                               wts, restPos, restNrm, restTan, hasTangent, accP[j], accN[j]);
+#ifdef CYNSD_PREVIOUS_POSITION
+            uint previousBase = boneBase + pc.previousBone;
+            b[0] = gBones[previousBase + idx.x];
+            b[1] = gBones[previousBase + idx.y];
+            b[2] = gBones[previousBase + idx.z];
+            b[3] = gBones[previousBase + idx.w];
+            uint previousByte = gInstanceOffsets[pc.previousOffsetBase + inst] + v * pc.previousStride;
+            cynsdStoreFloat3(gOutPrevious, previousByte,
+                             cynsdTransformPoint(cynsdVertexTransform(pc.skinning, b, wts), restPos + accPrevious[j]));
+#endif
         }
     }
 }

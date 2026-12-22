@@ -5,10 +5,13 @@
 // character, 10k / 50k / 100k vertices x 32 / 64 PCA modes x 1 / 16 characters, plus Mode 2.
 //
 //   cynsd-bench [--quick] [--iterations N] [--report FILE.md] [--dump-meshes DIR] [--no-residual]
+//               [--previous] [--vertices N]
 //
 // Every configuration is baked on the GPU first (real assets, real accuracy). Latencies are GPU
 // timestamps of the recorded passes (median over the iterations), outputs go to a device-local
 // interleaved vertex buffer (position + normal + tangent, 40 bytes / vertex) as an engine would bind.
+// --previous: also measures the passes that write the positions of the previous pose (motion vectors, 12 bytes /
+// vertex more). --vertices: one character size instead of the list.
 
 #include "cynsd/bake/baker.hpp"
 #include "cynsd/core/arm_rig.hpp"
@@ -43,6 +46,8 @@ constexpr uint32_t kStride = 40u;
 struct Options {
     bool quick = false;
     bool residual = true;
+    bool previous = false;
+    uint32_t vertices = 0; ///< 0 = the list of sizes
     uint32_t iterations = 200u;
     std::string report;
     std::string dumpDir;
@@ -85,6 +90,7 @@ struct Timing {
     double mlpMs = 0.0;
     double deformMs = 0.0;
     double totalMs = 0.0;
+    double fastestMs = 0.0; ///< fastest iteration, MLP + deform
 };
 
 class Bench {
@@ -142,7 +148,7 @@ public:
             record(chunk, false);
         }
         // Several rounds; the minimum of the per-round medians filters other GPU clients.
-        Timing best{1e30, 1e30, 1e30};
+        Timing best{1e30, 1e30, 1e30, 1e30};
         for (uint32_t round = 0; round < kRounds; ++round) {
             record(iterations, true);
             std::vector<uint64_t> ts(size_t(iterations) * 3u);
@@ -160,6 +166,7 @@ public:
             best.mlpMs = std::min(best.mlpMs, median(mlp));
             best.deformMs = std::min(best.deformMs, median(def));
             best.totalMs = std::min(best.totalMs, median(tot));
+            best.fastestMs = std::min(best.fastestMs, *std::min_element(tot.begin(), tot.end()));
         }
         return best;
     }
@@ -214,32 +221,44 @@ bake::BakeResult bakeOn(const vk::GpuTrainerContext& gctx, const Character& c, c
 
 struct Outputs {
     cynnl::vk::GpuBuffer buffer;
+    cynnl::vk::GpuBuffer previous;
     std::vector<vk::InstanceOutput> outs;
     uint64_t perInstance = 0;
 };
 
-Outputs makeOutputs(const cynnl::vk::HeadlessHost& h, uint32_t vertices, uint32_t instances) {
+Outputs makeOutputs(const cynnl::vk::HeadlessHost& h, uint32_t vertices, uint32_t instances, bool previous = false) {
     Outputs o;
     const uint64_t align = std::max<uint64_t>(h.ctx().limits().minStorageBufferOffsetAlignment, 256u);
+    const auto make = [&](uint64_t bytes) {
+        auto b = cynnl::vk::GpuBuffer::create(h.ctx(), bytes,
+                                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                              VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (!b.ok()) die(b.status().message);
+        return std::move(b.value());
+    };
     o.perInstance = ((uint64_t(vertices) * kStride + align - 1u) / align) * align;
-    auto b = cynnl::vk::GpuBuffer::create(h.ctx(), o.perInstance * instances,
-                                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                                              VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (!b.ok()) die(b.status().message);
-    o.buffer = std::move(b.value());
+    o.buffer = make(o.perInstance * instances);
+    const uint64_t previousBytes = uint64_t(vertices) * 12u;
+    if (previous) {
+        o.previous = make(previousBytes * instances);
+    }
     for (uint32_t i = 0; i < instances; ++i) {
         o.outs.push_back(vk::InstanceOutput{o.buffer.slice(o.perInstance * i, uint64_t(vertices) * kStride)});
+        if (previous) {
+            o.outs.back().previousPositions = o.previous.slice(previousBytes * i, previousBytes);
+        }
     }
     return o;
 }
 
-vk::VertexLayout engineLayout() {
+vk::VertexLayout engineLayout(bool previous = false) {
     vk::VertexLayout l;
     l.stride = kStride;
     l.positionOffset = 0u;
     l.normalOffset = 12u;
     l.tangentOffset = 24u;
+    l.previousStride = previous ? 12u : 0u;
     return l;
 }
 
@@ -251,6 +270,39 @@ void setPoses(vk::VkNsdSession& s, const Character& c, uint32_t instances) {
         CHECK_OK(c.rig.skeleton.computeSkinningMatrices(p, skin));
         CHECK_OK(s.setInstancePose(i, p.localRotations, skin));
     }
+}
+
+Timing measureSession(const cynnl::vk::HeadlessHost& h, Bench& bench, const NsdAsset& asset, const Character& c,
+                      uint32_t instances, bool previous, uint32_t iterations, vk::VkNsdMemoryStats* stats = nullptr) {
+    vk::VkNsdSessionCreateInfo ci;
+    ci.maxInstances = instances;
+    ci.previousPositions = previous;
+    auto s = vk::VkNsdSession::create(h.ctx(), h.queue(), h.commandPool(), asset, c.rig.mesh.view(), ci);
+    if (!s.ok()) die(s.status().message);
+    Outputs o = makeOutputs(h, c.rig.mesh.vertexCount(), instances, previous);
+    setPoses(s.value(), c, instances);
+    if (stats != nullptr) {
+        *stats = s.value().memoryStats();
+    }
+    return bench.measure(s.value(), instances, o.outs, engineLayout(previous), iterations);
+}
+
+// The difference is small next to the noise of a shared GPU: both variants are measured in turn and
+// their fastest iterations are compared.
+void addPreviousRow(std::ostringstream& out, const cynnl::vk::HeadlessHost& h, Bench& bench, const NsdAsset& asset,
+                    const Character& c, uint32_t instances, uint32_t iterations) {
+    double plain = 1e30, previous = 1e30;
+    for (uint32_t turn = 0; turn < 3u; ++turn) {
+        plain = std::min(plain, measureSession(h, bench, asset, c, instances, false, iterations).fastestMs);
+        previous = std::min(previous, measureSession(h, bench, asset, c, instances, true, iterations).fastestMs);
+    }
+    const std::string mode = asset.mode == DeformerMode::NeuralPca ? "PCA, K = " + std::to_string(asset.modeCount)
+                                                                   : std::string("per-vertex residual");
+    char line[256];
+    std::snprintf(line, sizeof(line), "| %u | %s | %u | %.4f | %.4f | %+.4f |\n", c.rig.mesh.vertexCount(),
+                  mode.c_str(), instances, plain, previous, previous - plain);
+    out << line;
+    std::printf("[previous] %s", line);
 }
 
 double cpuDeformMs(const NsdAsset& asset, const Character& c) {
@@ -373,11 +425,14 @@ int main(int argc, char** argv) {
         };
         if (a == "--quick") opt.quick = true;
         else if (a == "--no-residual") opt.residual = false;
+        else if (a == "--previous") opt.previous = true;
+        else if (a == "--vertices") opt.vertices = static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
         else if (a == "--iterations") opt.iterations = static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
         else if (a == "--report") opt.report = next();
         else if (a == "--dump-meshes") opt.dumpDir = next();
         else if (a == "--help" || a == "-h") {
-            std::printf("cynsd-bench [--quick] [--iterations N] [--report FILE.md] [--dump-meshes DIR] [--no-residual]\n");
+            std::printf("cynsd-bench [--quick] [--iterations N] [--report FILE.md] [--dump-meshes DIR] [--no-residual] "
+                        "[--previous] [--vertices N]\n");
             return 0;
         } else die("unknown argument " + a);
     }
@@ -417,8 +472,14 @@ void run(cynnl::vk::HeadlessHost& h, const Options& opt) {
     res << "\n### Mode 2 (per-vertex residual, cynnlEvalInline)\n\n"
         << "| vertices | chars | deform (ms) | accuracy mm (LBS) |\n|---:|---:|---:|---|\n";
 
-    const std::vector<uint32_t> sizes = opt.quick ? std::vector<uint32_t>{10000u, 50000u}
-                                                  : std::vector<uint32_t>{10000u, 50000u, 100000u};
+    std::ostringstream prev;
+    prev << "\n### Positions of the previous frame (motion vectors)\n\n"
+         << "| vertices | mode | chars | plain total (ms) | with previous (ms) | difference (ms) |\n"
+            "|---:|---|---:|---:|---:|---:|\n";
+
+    const std::vector<uint32_t> sizes = opt.vertices != 0u ? std::vector<uint32_t>{opt.vertices}
+                                        : opt.quick        ? std::vector<uint32_t>{10000u, 50000u}
+                                                           : std::vector<uint32_t>{10000u, 50000u, 100000u};
     const NsdAsset* dumpAsset = nullptr;
     std::unique_ptr<Character> dumpChar;
     NsdAsset dumpAssetCopy;
@@ -437,13 +498,11 @@ void run(cynnl::vk::HeadlessHost& h, const Options& opt) {
                         nowSeconds() - t0, double(asset.metrics.lbsMeanErrorMm), double(asset.metrics.nsdMeanErrorMm));
             const double cpuMs = cpuDeformMs(asset, c);
             for (uint32_t n : {1u, 16u}) {
-                vk::VkNsdSessionCreateInfo ci;
-                ci.maxInstances = n;
-                auto s = vk::VkNsdSession::create(h.ctx(), h.queue(), h.commandPool(), asset, c.rig.mesh.view(), ci);
-                if (!s.ok()) die(s.status().message);
-                Outputs o = makeOutputs(h, v, n);
-                setPoses(s.value(), c, n);
-                const Timing t = bench.measure(s.value(), n, o.outs, engineLayout(), opt.iterations);
+                vk::VkNsdMemoryStats ms;
+                const Timing t = measureSession(h, bench, asset, c, n, false, opt.iterations, &ms);
+                if (opt.previous) {
+                    addPreviousRow(prev, h, bench, asset, c, n, opt.iterations);
+                }
                 char cpuCol[32] = "-";
                 if (n == 1u) {
                     std::snprintf(cpuCol, sizeof(cpuCol), "%.3f", cpuMs);
@@ -457,7 +516,6 @@ void run(cynnl::vk::HeadlessHost& h, const Options& opt) {
                 md << line;
                 std::printf("%s", line);
                 if (n == 1u) {
-                    const vk::VkNsdMemoryStats ms = s.value().memoryStats();
                     const uint64_t raw = uint64_t(c.trainPoses) * v * 12u;
                     std::snprintf(line, sizeof(line), "| %u | %u | %s | %.1f KiB / %s | %s | %s (%u poses) | %.1f%% |\n",
                                   v, k, mib(asset.basisBytes()).c_str(), double(asset.networkBytes.size()) / 1024.0,
@@ -476,13 +534,10 @@ void run(cynnl::vk::HeadlessHost& h, const Options& opt) {
             bake::BakeResult b = bakeOn(gctx, c, train.value(), DeformerMode::PerVertexResidual, 0u, 3000u);
             std::printf("[cynsd-bench] baked Mode 2, %u vertices in %.1f s\n", v, nowSeconds() - t0);
             for (uint32_t n : {1u, 16u}) {
-                vk::VkNsdSessionCreateInfo ci;
-                ci.maxInstances = n;
-                auto s = vk::VkNsdSession::create(h.ctx(), h.queue(), h.commandPool(), b.asset, c.rig.mesh.view(), ci);
-                if (!s.ok()) die(s.status().message);
-                Outputs o = makeOutputs(h, v, n);
-                setPoses(s.value(), c, n);
-                const Timing t = bench.measure(s.value(), n, o.outs, engineLayout(), opt.iterations);
+                const Timing t = measureSession(h, bench, b.asset, c, n, false, opt.iterations);
+                if (opt.previous) {
+                    addPreviousRow(prev, h, bench, b.asset, c, n, opt.iterations);
+                }
                 char line[256];
                 std::snprintf(line, sizeof(line), "| %u | %u | %.4f | %.3f / %.2f (%.2f / %.1f) |\n", v, n, t.totalMs,
                               double(b.asset.metrics.nsdMeanErrorMm), double(b.asset.metrics.nsdMaxErrorMm),
@@ -498,6 +553,9 @@ void run(cynnl::vk::HeadlessHost& h, const Options& opt) {
     md << mem.str();
     if (opt.residual) {
         md << res.str();
+    }
+    if (opt.previous) {
+        md << prev.str();
     }
     if (dumpAsset != nullptr && dumpChar) {
         dumpMeshes(h, opt, *dumpChar, *dumpAsset, md);

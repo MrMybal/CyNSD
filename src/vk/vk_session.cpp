@@ -30,8 +30,8 @@ constexpr uint32_t kFlagTangents = 4u;
 constexpr uint32_t kInstanceTile = 4u;
 constexpr uint32_t kDeformGroup = 128u;
 constexpr uint32_t kResidualGroup = 64u;
-constexpr uint32_t kDeformBuffers = 12u;
-constexpr uint32_t kResidualBuffers = 19u;
+constexpr uint32_t kDeformBuffers = 12u;   // + 1 in cynsd_deform_previous
+constexpr uint32_t kResidualBuffers = 19u; // + 1 in cynsd_residual_previous
 
 uint32_t divUp(uint32_t a, uint32_t b) noexcept { return (a + b - 1u) / b; }
 
@@ -117,9 +117,10 @@ private:
 };
 
 struct FrameSlot {
-    GpuBuffer features;   // [maxInstances][featureDim] FP32 (network input)
-    GpuBuffer bones;      // [maxInstances][boneCount] GpuBone
-    GpuBuffer offsets;    // [maxInstances] uint32 byte offsets into the bound output slice
+    // poses = 1, or 2 with previousPositions (current, then previous)
+    GpuBuffer features;   // [maxInstances][poses][featureDim] FP32 (network input)
+    GpuBuffer bones;      // [maxInstances][poses][boneCount] GpuBone
+    GpuBuffer offsets;    // [poses][maxInstances] uint32 byte offsets into the bound output slices
 };
 
 } // namespace
@@ -131,6 +132,7 @@ struct VkNsdSession::Impl {
     uint32_t vertexCount = 0;
     uint32_t boneCount = 0;
     uint32_t featureDim = 0;
+    uint32_t poses = 1; // poses kept per instance: current (+ previous)
     bool hasTangents = false;
     uint32_t flags = 0;
 
@@ -144,12 +146,14 @@ struct VkNsdSession::Impl {
     std::vector<float> hostFeatures;
     std::vector<GpuBone> hostBones;
     std::vector<uint32_t> hostOffsets;
+    std::vector<uint8_t> hasPrevious; // the host gave the previous pose of the instance in this frame
     bool dirty = true;
 
     cynnl::vk::VkNetwork network;
     cynnl::vk::InlineEvalDescBuffer evalDesc; // Mode 2
     cynnl::vk::InlineInferBindings inlineBindings;
     cynnl::vk::ComputeKernel kernel;
+    cynnl::vk::ComputeKernel previousKernel; // also writes the previous positions
     cynnl::vk::DescriptorArena arena;
     VkNsdMemoryStats mem;
 
@@ -158,6 +162,16 @@ struct VkNsdSession::Impl {
             return Status::success();
         }
         FrameSlot& s = slots[currentSlot];
+        if (poses == 2u) {
+            for (uint32_t i = 0; i < info.maxInstances; ++i) { // no previous pose given: no motion
+                if (hasPrevious[i] == 0u) {
+                    float* f = &hostFeatures[size_t(i) * 2u * featureDim];
+                    std::copy_n(f, featureDim, f + featureDim);
+                    GpuBone* b = &hostBones[size_t(i) * 2u * boneCount];
+                    std::copy_n(b, boneCount, b + boneCount);
+                }
+            }
+        }
         if (!hostFeatures.empty()) {
             if (auto st = s.features.uploadHost(hostFeatures.data(), hostFeatures.size() * sizeof(float)); !st.ok()) {
                 return st;
@@ -170,11 +184,44 @@ struct VkNsdSession::Impl {
         return Status::success();
     }
 
-    Status writeBones(uint32_t instance, std::span<const Mat3x4> skin) {
+    // `pose`: 0 = current, 1 = previous (previousPositions).
+    Status setPose(const char* what, uint32_t instance, uint32_t pose, std::span<const Quat> localRotations,
+                   std::span<const Mat3x4> skin) {
+        float features[kMaxActiveBones * kFeaturesPerBone];
+        const std::span<float> f(features, featureDim);
+        if (auto st = computePoseFeatures(asset.skeleton, asset.activeBones, localRotations, f); !st.ok()) {
+            return st;
+        }
+        return setFeatures(what, instance, pose, f, skin);
+    }
+
+    Status setFeatures(const char* what, uint32_t instance, uint32_t pose, std::span<const float> features,
+                       std::span<const Mat3x4> skin) {
+        if (instance >= info.maxInstances) {
+            return Status::error(StatusCode::OutOfRange, std::string(what) + ": instance >= maxInstances");
+        }
+        if (pose >= poses) {
+            return Status::error(StatusCode::InvalidArgument,
+                                 std::string(what) + ": needs VkNsdSessionCreateInfo::previousPositions");
+        }
+        if (features.size() < featureDim) {
+            return Status::error(StatusCode::InvalidArgument, std::string(what) + ": expected featureDim() floats");
+        }
+        if (auto st = writeBones(instance, pose, skin); !st.ok()) {
+            return st;
+        }
+        std::copy_n(features.data(), featureDim, &hostFeatures[(size_t(instance) * poses + pose) * featureDim]);
+        if (pose == 1u) {
+            hasPrevious[instance] = 1u;
+        }
+        return Status::success();
+    }
+
+    Status writeBones(uint32_t instance, uint32_t pose, std::span<const Mat3x4> skin) {
         if (skin.size() < boneCount) {
             return Status::error(StatusCode::InvalidArgument, "VkNsdSession: skinning palette smaller than the skeleton");
         }
-        GpuBone* dst = &hostBones[size_t(instance) * boneCount];
+        GpuBone* dst = &hostBones[(size_t(instance) * poses + pose) * boneCount];
         for (uint32_t b = 0; b < boneCount; ++b) {
             const Mat3x4& m = skin[b];
             std::memcpy(dst[b].row0, m.m[0], sizeof(float) * 4u);
@@ -230,6 +277,7 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
     m.vertexCount = v;
     m.boneCount = boneCount;
     m.featureDim = static_cast<uint32_t>(asset.activeBones.size()) * kFeaturesPerBone;
+    m.poses = info.previousPositions ? 2u : 1u;
     m.hasTangents = !mesh.restTangents.empty();
     m.flags = (asset.isSparse() ? kFlagSparse : 0u) | (asset.hasNormalBasis ? kFlagNormalBasis : 0u) |
               (m.hasTangents ? kFlagTangents : 0u);
@@ -242,7 +290,7 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
     }
     cynnl::vk::VkNetworkCreateInfo nci{};
     nci.config = cpuNet.value().config();
-    nci.maxBatchSize = residual ? 64u : info.maxInstances;
+    nci.maxBatchSize = residual ? 64u : info.maxInstances * m.poses;
     nci.maxInferBatchSize = nci.maxBatchSize;
     nci.maxTrainBatchSize = nci.maxBatchSize;
     nci.enableTraining = false;
@@ -288,7 +336,8 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
         st = put(m.basis, asset.basisPacked.data(), asset.basisBytes(), m.mem.basis);
         if (st.ok()) st = put(m.modeScales, asset.modeScales.data(), asset.modeScales.size() * sizeof(float), m.mem.basis);
         if (st.ok()) {
-            st = put(m.coeffs, nullptr, uint64_t(info.maxInstances) * asset.modeCount * sizeof(float), m.mem.perFrame);
+            st = put(m.coeffs, nullptr, uint64_t(info.maxInstances) * m.poses * asset.modeCount * sizeof(float),
+                     m.mem.perFrame);
         }
     }
     uint64_t dummyBytes = 0;
@@ -303,9 +352,10 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
     m.slots.resize(slotCount);
     const VkMemoryPropertyFlags hostMem = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     for (FrameSlot& s : m.slots) {
-        const uint64_t fBytes = std::max<uint64_t>(uint64_t(info.maxInstances) * m.featureDim * sizeof(float), 16u);
-        const uint64_t bBytes = uint64_t(info.maxInstances) * boneCount * sizeof(GpuBone);
-        const uint64_t oBytes = std::max<uint64_t>(uint64_t(info.maxInstances) * 4u, 16u);
+        const uint64_t rows = uint64_t(info.maxInstances) * m.poses;
+        const uint64_t fBytes = std::max<uint64_t>(rows * m.featureDim * sizeof(float), 16u);
+        const uint64_t bBytes = rows * boneCount * sizeof(GpuBone);
+        const uint64_t oBytes = std::max<uint64_t>(rows * 4u, 16u);
         auto f = GpuBuffer::create(ctx, fBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostMem);
         auto b = GpuBuffer::create(ctx, bBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostMem);
         auto o = GpuBuffer::create(ctx, oBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hostMem);
@@ -317,13 +367,14 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
         s.offsets = std::move(o.value());
         m.mem.perFrame += fBytes + bBytes + oBytes;
     }
-    m.hostFeatures.assign(size_t(info.maxInstances) * m.featureDim, 0.0f);
-    m.hostBones.assign(size_t(info.maxInstances) * boneCount, GpuBone{});
-    m.hostOffsets.assign(info.maxInstances, 0u);
+    m.hostFeatures.assign(size_t(info.maxInstances) * m.poses * m.featureDim, 0.0f);
+    m.hostBones.assign(size_t(info.maxInstances) * m.poses * boneCount, GpuBone{});
+    m.hostOffsets.assign(size_t(info.maxInstances) * m.poses, 0u);
+    m.hasPrevious.assign(info.maxInstances, 0u);
     // Rest pose for every instance until the host sets one.
     std::vector<Mat3x4> identity(boneCount);
     for (uint32_t i = 0; i < info.maxInstances; ++i) {
-        (void)m.writeBones(i, identity);
+        (void)m.writeBones(i, 0u, identity);
     }
 
     // ---- Kernel ----------------------------------------------------------------------------------
@@ -342,9 +393,18 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
         return kernel.status();
     }
     m.kernel = std::move(kernel.value());
+    if (info.previousPositions) {
+        auto previous = makeKernel(ctx, info.shaderSource, residual ? "cynsd_residual_previous" : "cynsd_deform_previous",
+                                   (residual ? kResidualBuffers : kDeformBuffers) + 1u,
+                                   residual ? uint32_t(sizeof(ResidualPush)) : uint32_t(sizeof(DeformPush)));
+        if (!previous.ok()) {
+            return previous.status();
+        }
+        m.previousKernel = std::move(previous.value());
+    }
     cynnl::vk::DescriptorArenaDesc ad{};
     ad.frameSlots = slotCount;
-    ad.maxBuffersPerSet = kResidualBuffers;
+    ad.maxBuffersPerSet = kResidualBuffers + 1u;
     auto arena = cynnl::vk::DescriptorArena::create(ctx, ad);
     if (!arena.ok()) {
         return arena.status();
@@ -363,36 +423,28 @@ void VkNsdSession::beginFrame(uint32_t frameSlot) noexcept {
         m.network.beginFrame(frameSlot);
         m.arena.beginFrame(m.currentSlot);
     }
+    std::fill(m.hasPrevious.begin(), m.hasPrevious.end(), uint8_t{0u});
     m.dirty = true;
 }
 
 Status VkNsdSession::setInstancePose(uint32_t instance, std::span<const Quat> localRotations,
                                      std::span<const Mat3x4> skinningMatrices) {
-    Impl& m = *impl_;
-    if (instance >= m.info.maxInstances) {
-        return Status::error(StatusCode::OutOfRange, "setInstancePose: instance >= maxInstances");
-    }
-    float features[kMaxActiveBones * kFeaturesPerBone];
-    if (auto st = computePoseFeatures(m.asset.skeleton, m.asset.activeBones, localRotations,
-                                      std::span<float>(features, m.featureDim));
-        !st.ok()) {
-        return st;
-    }
-    std::copy_n(features, m.featureDim, &m.hostFeatures[size_t(instance) * m.featureDim]);
-    return m.writeBones(instance, skinningMatrices);
+    return impl_->setPose("setInstancePose", instance, 0u, localRotations, skinningMatrices);
 }
 
 Status VkNsdSession::setInstanceFeatures(uint32_t instance, std::span<const float> features,
                                          std::span<const Mat3x4> skinningMatrices) {
-    Impl& m = *impl_;
-    if (instance >= m.info.maxInstances) {
-        return Status::error(StatusCode::OutOfRange, "setInstanceFeatures: instance >= maxInstances");
-    }
-    if (features.size() < m.featureDim) {
-        return Status::error(StatusCode::InvalidArgument, "setInstanceFeatures: expected featureDim() floats");
-    }
-    std::copy_n(features.data(), m.featureDim, &m.hostFeatures[size_t(instance) * m.featureDim]);
-    return m.writeBones(instance, skinningMatrices);
+    return impl_->setFeatures("setInstanceFeatures", instance, 0u, features, skinningMatrices);
+}
+
+Status VkNsdSession::setInstancePreviousPose(uint32_t instance, std::span<const Quat> localRotations,
+                                             std::span<const Mat3x4> skinningMatrices) {
+    return impl_->setPose("setInstancePreviousPose", instance, 1u, localRotations, skinningMatrices);
+}
+
+Status VkNsdSession::setInstancePreviousFeatures(uint32_t instance, std::span<const float> features,
+                                                 std::span<const Mat3x4> skinningMatrices) {
+    return impl_->setFeatures("setInstancePreviousFeatures", instance, 1u, features, skinningMatrices);
 }
 
 Status VkNsdSession::recordInfer(VkCommandBuffer cmd, uint32_t instanceCount) {
@@ -407,9 +459,10 @@ Status VkNsdSession::recordInfer(VkCommandBuffer cmd, uint32_t instanceCount) {
         return st;
     }
     const FrameSlot& s = m.slots[m.currentSlot];
-    return m.network.recordInfer(cmd, s.features.slice(0, uint64_t(instanceCount) * m.featureDim * sizeof(float)),
-                                 m.coeffs.slice(0, uint64_t(instanceCount) * m.asset.modeCount * sizeof(float)),
-                                 instanceCount, m.info.useEmaWeights, 0u);
+    const uint32_t samples = instanceCount * m.poses;
+    return m.network.recordInfer(cmd, s.features.slice(0, uint64_t(samples) * m.featureDim * sizeof(float)),
+                                 m.coeffs.slice(0, uint64_t(samples) * m.asset.modeCount * sizeof(float)), samples,
+                                 m.info.useEmaWeights, 0u);
 }
 
 Status VkNsdSession::recordDeformPass(VkCommandBuffer cmd, uint32_t instanceCount,
@@ -431,36 +484,48 @@ Status VkNsdSession::recordDeformPass(VkCommandBuffer cmd, uint32_t instanceCoun
     if (layout.tangentOffset != kNoAttribute && !m.hasTangents) {
         return Status::error(StatusCode::InvalidArgument, "recordDeformPass: tangents requested without rest tangents");
     }
+    const bool previous = layout.previousStride != 0u;
+    if (previous && m.poses != 2u) {
+        return Status::error(StatusCode::InvalidArgument,
+                             "recordDeformPass: previousStride needs VkNsdSessionCreateInfo::previousPositions");
+    }
+    if (previous && (layout.previousStride < 12u || layout.previousStride % 4u != 0u)) {
+        return Status::error(StatusCode::InvalidArgument, "recordDeformPass: invalid previousStride");
+    }
     const bool residual = m.asset.mode == DeformerMode::PerVertexResidual;
     BufferSlice coeffs = coefficientsOverride.valid() ? coefficientsOverride : m.coeffs.slice();
-    if (!residual && coeffs.size < uint64_t(instanceCount) * m.asset.modeCount * sizeof(float)) {
+    if (!residual && coeffs.size < uint64_t(instanceCount) * m.poses * m.asset.modeCount * sizeof(float)) {
         return Status::error(StatusCode::InvalidArgument, "recordDeformPass: coefficient buffer too small");
     }
     const uint64_t needed = uint64_t(m.vertexCount - 1u) * layout.stride + vertexBytes;
+    const uint64_t neededPrevious = uint64_t(m.vertexCount - 1u) * layout.previousStride + 12u;
     const uint64_t align = std::max<uint64_t>(m.ctx.limits().minStorageBufferOffsetAlignment, 4u);
     for (uint32_t i = 0; i < instanceCount; ++i) {
         const BufferSlice& b = outputs[i].buffer;
         if (!b.valid() || b.size < needed || (b.offset % 4u) != 0u) {
             return Status::error(StatusCode::InvalidArgument, "recordDeformPass: output slice too small or misaligned");
         }
+        const BufferSlice& p = outputs[i].previousPositions;
+        if (previous && (!p.valid() || p.size < neededPrevious || (p.offset % 4u) != 0u)) {
+            return Status::error(StatusCode::InvalidArgument,
+                                 "recordDeformPass: slice of the previous positions missing, too small or misaligned");
+        }
     }
 
-    // Runs of consecutive instances writing into the same VkBuffer: one dispatch each.
+    // Runs of consecutive instances writing into the same VkBuffers: one dispatch each.
     struct Run {
         uint32_t first, count;
-        BufferSlice bind;
+        BufferSlice bind, bindPrevious;
     };
-    std::vector<Run> runs;
-    for (uint32_t i = 0; i < instanceCount;) {
-        uint32_t j = i + 1u;
-        while (j < instanceCount && outputs[j].buffer.buffer == outputs[i].buffer.buffer) {
-            ++j;
-        }
+    // Range of the VkBuffer that holds the slices of instances [i, j), and their offsets in it.
+    const auto bindRange = [&](uint32_t i, uint32_t j, BufferSlice InstanceOutput::*slice, uint32_t* offsets,
+                               BufferSlice& bind) -> Status {
         uint64_t lo = ~uint64_t(0);
         uint64_t hi = 0;
         for (uint32_t k = i; k < j; ++k) {
-            lo = std::min<uint64_t>(lo, outputs[k].buffer.offset);
-            hi = std::max<uint64_t>(hi, outputs[k].buffer.offset + outputs[k].buffer.size);
+            const BufferSlice& b = outputs[k].*slice;
+            lo = std::min<uint64_t>(lo, b.offset);
+            hi = std::max<uint64_t>(hi, b.offset + b.size);
         }
         const uint64_t base = lo - (lo % align);
         if (hi - base > m.ctx.limits().maxStorageBufferRange) {
@@ -468,9 +533,31 @@ Status VkNsdSession::recordDeformPass(VkCommandBuffer cmd, uint32_t instanceCoun
                                  "recordDeformPass: instances of one buffer span more than maxStorageBufferRange");
         }
         for (uint32_t k = i; k < j; ++k) {
-            m.hostOffsets[k] = static_cast<uint32_t>(outputs[k].buffer.offset - base);
+            offsets[k] = static_cast<uint32_t>((outputs[k].*slice).offset - base);
         }
-        runs.push_back(Run{i, j - i, BufferSlice{outputs[i].buffer.buffer, base, hi - base, 0}});
+        bind = BufferSlice{(outputs[i].*slice).buffer, base, hi - base, 0};
+        return Status::success();
+    };
+    const uint32_t previousOffsetBase = m.info.maxInstances;
+    std::vector<Run> runs;
+    for (uint32_t i = 0; i < instanceCount;) {
+        uint32_t j = i + 1u;
+        while (j < instanceCount && outputs[j].buffer.buffer == outputs[i].buffer.buffer &&
+               (!previous || outputs[j].previousPositions.buffer == outputs[i].previousPositions.buffer)) {
+            ++j;
+        }
+        Run run{i, j - i, {}, {}};
+        if (auto st = bindRange(i, j, &InstanceOutput::buffer, m.hostOffsets.data(), run.bind); !st.ok()) {
+            return st;
+        }
+        if (previous) {
+            if (auto st = bindRange(i, j, &InstanceOutput::previousPositions, m.hostOffsets.data() + previousOffsetBase,
+                                    run.bindPrevious);
+                !st.ok()) {
+                return st;
+            }
+        }
+        runs.push_back(run);
         i = j;
     }
     if (auto st = m.flushHost(); !st.ok()) {
@@ -480,19 +567,27 @@ Status VkNsdSession::recordDeformPass(VkCommandBuffer cmd, uint32_t instanceCoun
     if (auto st = s.offsets.uploadHost(m.hostOffsets.data(), uint64_t(instanceCount) * 4u); !st.ok()) {
         return st;
     }
+    if (previous) {
+        if (auto st = s.offsets.uploadHost(m.hostOffsets.data() + previousOffsetBase, uint64_t(instanceCount) * 4u,
+                                           uint64_t(previousOffsetBase) * 4u);
+            !st.ok()) {
+            return st;
+        }
+    }
     // Inputs written by earlier compute / transfer work (recordInfer, uploads) are visible.
     m.ctx.barrierAllComputeTransfer(cmd);
 
     const BufferSlice dummy = m.dummy.slice();
     const auto orDummy = [&](const GpuBuffer& b) { return b.valid() ? b.slice() : dummy; };
     const auto sliceOrDummy = [&](const BufferSlice& b) { return b.valid() ? b : dummy; };
+    cynnl::vk::ComputeKernel& kernel = previous ? m.previousKernel : m.kernel;
     for (const Run& r : runs) {
         if (!residual) {
             DeformPush pc{};
             pc.vertexCount = m.vertexCount;
             pc.activeCount = m.asset.activeVertexCount;
             pc.modeCount = m.asset.modeCount;
-            pc.boneCount = m.boneCount;
+            pc.boneCount = m.boneCount * m.poses;
             pc.instanceBase = r.first;
             pc.instanceCount = r.count;
             pc.skinning = static_cast<uint32_t>(m.asset.skinning);
@@ -501,21 +596,26 @@ Status VkNsdSession::recordDeformPass(VkCommandBuffer cmd, uint32_t instanceCoun
             pc.positionOffset = layout.positionOffset;
             pc.normalOffset = layout.normalOffset;
             pc.tangentOffset = layout.tangentOffset;
-            pc.coeffStride = m.asset.modeCount;
-            const BufferSlice bufs[kDeformBuffers] = {
+            pc.coeffStride = m.asset.modeCount * m.poses;
+            pc.previousStride = layout.previousStride;
+            pc.previousBone = m.boneCount;
+            pc.previousOffsetBase = previousOffsetBase;
+            const BufferSlice bufs[kDeformBuffers + 1u] = {
                 m.restPos.slice(), m.restNrm.slice(), orDummy(m.restTan), m.skinIdx.slice(), m.skinW.slice(),
                 orDummy(m.slotMap), m.basis.slice(), m.modeScales.slice(), coeffs, s.bones.slice(),
-                s.offsets.slice(), r.bind};
-            if (auto st = m.kernel.bind(cmd, bufs, &pc, sizeof(pc), &m.arena); !st.ok()) {
+                s.offsets.slice(), r.bind, r.bindPrevious};
+            if (auto st = kernel.bind(cmd, std::span(bufs).first(kDeformBuffers + (previous ? 1u : 0u)), &pc, sizeof(pc),
+                                      &m.arena);
+                !st.ok()) {
                 return st;
             }
-            m.kernel.dispatch(cmd, divUp(m.vertexCount, kDeformGroup), 1u, divUp(r.count, kInstanceTile));
+            kernel.dispatch(cmd, divUp(m.vertexCount, kDeformGroup), 1u, divUp(r.count, kInstanceTile));
         } else {
             ResidualPush pc{};
             pc.vertexCount = m.vertexCount;
             pc.activeCount = m.asset.activeVertexCount;
             pc.featureDim = m.featureDim;
-            pc.boneCount = m.boneCount;
+            pc.boneCount = m.boneCount * m.poses;
             pc.instanceBase = r.first;
             pc.instanceCount = r.count;
             pc.skinning = static_cast<uint32_t>(m.asset.skinning);
@@ -533,19 +633,25 @@ Status VkNsdSession::recordDeformPass(VkCommandBuffer cmd, uint32_t instanceCoun
             pc.boxInvExtent[2] = m.asset.residualBoxInvExtent.z;
             pc.posScale = m.asset.residualPosScale;
             pc.nrmScale = m.asset.residualNrmScale;
+            pc.featureStride = m.featureDim * m.poses;
+            pc.previousStride = layout.previousStride;
+            pc.previousBone = m.boneCount;
+            pc.previousOffsetBase = previousOffsetBase;
             using IB = cynnl::vk::InlineBinding;
             const auto& nb = m.inlineBindings;
-            const BufferSlice bufs[kResidualBuffers] = {
+            const BufferSlice bufs[kResidualBuffers + 1u] = {
                 m.restPos.slice(), m.restNrm.slice(), orDummy(m.restTan), m.skinIdx.slice(), m.skinW.slice(),
                 orDummy(m.slotMap), s.features.slice(), s.bones.slice(), s.offsets.slice(), r.bind,
                 m.evalDesc.slice(), sliceOrDummy(nb[IB::EncodingSlices]), sliceOrDummy(nb[IB::GridLevels]),
                 sliceOrDummy(nb[IB::EncodingParamsFp16]), sliceOrDummy(nb[IB::MlpLayers]),
                 sliceOrDummy(nb[IB::MlpFp16]), sliceOrDummy(nb[IB::CoopLayers]), sliceOrDummy(nb[IB::CoopWeights]),
-                sliceOrDummy(nb[IB::CoopBiases])};
-            if (auto st = m.kernel.bind(cmd, bufs, &pc, sizeof(pc), &m.arena); !st.ok()) {
+                sliceOrDummy(nb[IB::CoopBiases]), r.bindPrevious};
+            if (auto st = kernel.bind(cmd, std::span(bufs).first(kResidualBuffers + (previous ? 1u : 0u)), &pc,
+                                      sizeof(pc), &m.arena);
+                !st.ok()) {
                 return st;
             }
-            m.kernel.dispatch(cmd, divUp(m.vertexCount, kResidualGroup), 1u, r.count);
+            kernel.dispatch(cmd, divUp(m.vertexCount, kResidualGroup), 1u, r.count);
         }
     }
     return Status::success();

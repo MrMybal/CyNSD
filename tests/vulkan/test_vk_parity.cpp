@@ -308,3 +308,187 @@ TEST_CASE("vk residual: Mode 2 per-vertex inline network (cynnlEvalInline) vs CP
     CHECK(e32.pos * double(r.metersPerUnit) * 1000.0 < 0.2);
     CHECK(e32.nrm < 2e-2f);
 }
+
+TEST_CASE("vk session: positions of the previous frame, for motion vectors (A2)") {
+    CYNSD_REQUIRE_HOST();
+    struct Variant {
+        const char* name;
+        DeformerMode mode;
+        SkinningMethod skinning;
+        bool sparse;
+    };
+    const ArmRig& r = smallRig();
+    const uint32_t v = r.mesh.vertexCount();
+    const uint32_t bones = r.skeleton.boneCount();
+    const uint32_t n = 3u;
+    // Pose of character i in frame f: every joint and the root move.
+    const auto poseOf = [&](uint32_t i, uint32_t f) {
+        const std::vector<Pose> poses = generateArmPoses(r, 2u * n, 77u, false);
+        Pose p = poses[i * 2u + f];
+        p.root = someRootTransform();
+        p.root.m[0][3] += 3.0f * float(f) + 50.0f * float(i);
+        return p;
+    };
+    const auto maxGap = [](std::span<const Vec3> a, std::span<const Vec3> b) {
+        float d = 0.0f;
+        for (size_t i = 0; i < a.size(); ++i) {
+            d = std::max(d, distance(a[i], b[i]));
+        }
+        return d;
+    };
+
+    for (const Variant var : {Variant{"LBS dense", DeformerMode::NeuralPca, SkinningMethod::Linear, false},
+                              Variant{"DQS sparse", DeformerMode::NeuralPca, SkinningMethod::DualQuaternion, true},
+                              Variant{"Mode 2", DeformerMode::PerVertexResidual, SkinningMethod::Linear, false}}) {
+        CAPTURE(var.name);
+        const NsdAsset asset = bakeSmall(var.mode, var.skinning, var.sparse);
+        auto cpu = CpuNsdSession::create(asset);
+        REQUIRE(cpu.ok());
+        vk::VkNsdSessionCreateInfo ci;
+        ci.maxInstances = n + 1u; // more than the instances recorded
+        auto plain = vk::VkNsdSession::create(h->ctx(), h->queue(), h->commandPool(), asset, r.mesh.view(), ci);
+        REQUIRE_MESSAGE(plain.ok(), plain.status().message);
+        ci.previousPositions = true;
+        auto gpu = vk::VkNsdSession::create(h->ctx(), h->queue(), h->commandPool(), asset, r.mesh.view(), ci);
+        REQUIRE_MESSAGE(gpu.ok(), gpu.status().message);
+        auto& gs = gpu.value();
+
+        const uint64_t slice = uint64_t(v) * 40u;
+        std::vector<cynnl::vk::GpuBuffer> out;
+        std::vector<vk::InstanceOutput> outs(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            out.push_back(hostBuffer(*h, slice));
+            outs[i].buffer = out[i].slice();
+        }
+        const auto record = [&](vk::VkNsdSession& s, std::span<const vk::InstanceOutput> to, const vk::VertexLayout& l) {
+            Status rec = Status::success();
+            REQUIRE(h->submitAndWait([&](VkCommandBuffer cmd) {
+                          rec = s.recordDeform(cmd, n, to, l);
+                          s.recordOutputBarrier(cmd, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+                      }).ok());
+            return rec;
+        };
+        const auto setPose = [&](vk::VkNsdSession& s, uint32_t i, uint32_t f, bool previous) {
+            const Pose p = poseOf(i, f);
+            std::vector<Mat3x4> skin(bones);
+            REQUIRE(r.skeleton.computeSkinningMatrices(p, skin).ok());
+            return previous ? s.setInstancePreviousPose(i, p.localRotations, skin)
+                            : s.setInstancePose(i, p.localRotations, skin);
+        };
+
+        // Reference: both frames without previous positions.
+        std::vector<Deformed> frame[2];
+        for (uint32_t f = 0; f < 2u; ++f) {
+            plain.value().beginFrame(0u);
+            for (uint32_t i = 0; i < n; ++i) {
+                REQUIRE(setPose(plain.value(), i, f, false).ok());
+            }
+            REQUIRE(record(plain.value(), outs, interleavedLayout()).ok());
+            for (uint32_t i = 0; i < n; ++i) {
+                frame[f].push_back(unpackInterleaved(download<float>(out[i], size_t(v) * 10u), v));
+            }
+        }
+
+        // Second frame again, with the previous poses of characters 0 and 1 (before or after the
+        // current one). float4 stream, two buffers: characters 1 and 2 share the second.
+        const uint64_t previousSlice = uint64_t(v) * 16u;
+        auto first = hostBuffer(*h, previousSlice);
+        auto shared = hostBuffer(*h, 2u * previousSlice);
+        const std::vector<float> sentinel(size_t(v) * 8u, 7.0f);
+        REQUIRE(first.uploadHost(sentinel.data(), previousSlice).ok());
+        REQUIRE(shared.uploadHost(sentinel.data(), 2u * previousSlice).ok());
+        std::vector<vk::InstanceOutput> both = outs;
+        both[0].previousPositions = first.slice();
+        both[1].previousPositions = shared.slice(previousSlice, previousSlice);
+        both[2].previousPositions = shared.slice(0u, previousSlice);
+        vk::VertexLayout layout = interleavedLayout();
+        layout.previousStride = 16u;
+        gs.beginFrame(0u);
+        REQUIRE(setPose(gs, 0u, 0u, true).ok());
+        for (uint32_t i = 0; i < n; ++i) {
+            REQUIRE(setPose(gs, i, 1u, false).ok());
+        }
+        REQUIRE(setPose(gs, 1u, 0u, true).ok());
+        const Status rec = record(gs, both, layout);
+        REQUIRE_MESSAGE(rec.ok(), rec.message);
+
+        float current = 0.0f;
+        float previous = 0.0f;
+        float moved = 1e30f;
+        float cpuGap = 0.0f;
+        for (uint32_t i = 0; i < n; ++i) {
+            const Deformed d = unpackInterleaved(download<float>(out[i], size_t(v) * 10u), v);
+            const MaxDiff e = compare(d, frame[1][i].positions, frame[1][i].normals, frame[1][i].tangents);
+            current = std::max({current, e.pos, e.nrm, e.tan});
+            const auto raw = i == 0u ? download<float>(first, size_t(v) * 4u)
+                                     : download<float>(shared, size_t(v) * 4u, i == 1u ? previousSlice : 0u);
+            std::vector<Vec3> p(v);
+            bool wKept = true;
+            for (uint32_t k = 0; k < v; ++k) {
+                p[k] = Vec3{raw[k * 4u], raw[k * 4u + 1u], raw[k * 4u + 2u]};
+                wKept = wKept && raw[k * 4u + 3u] == 7.0f;
+            }
+            CHECK(wKept);
+            // Character 2 has no previous pose: it did not move.
+            previous = std::max(previous, maxGap(p, frame[i == 2u ? 1u : 0u][i].positions));
+            if (i != 2u) {
+                moved = std::min(moved, maxGap(p, d.positions));
+                const Pose before = poseOf(i, 0u); // the CPU: evaluate() with the previous pose
+                std::vector<Mat3x4> skin(bones);
+                REQUIRE(r.skeleton.computeSkinningMatrices(before, skin).ok());
+                std::vector<Vec3> ref(v);
+                REQUIRE(cpu.value().evaluate(r.mesh.view(), before.localRotations, skin, DeformOutput{ref, {}, {}}).ok());
+                cpuGap = std::max(cpuGap, maxGap(p, ref));
+            }
+        }
+        std::printf("[vk previous] %s: |previous - last frame| %.2e, |current - plain session| %.2e, |GPU - CPU| %.2e, "
+                    "motion %.1f units\n",
+                    var.name, double(previous), double(current), double(cpuGap), double(moved));
+        CHECK(previous < 1e-4f);
+        CHECK(current < 1e-4f);
+        CHECK(cpuGap < 2e-2f); // 0.2 mm: the FP16 network, as in the parity tests
+        CHECK(moved > 1.0f);
+
+        // Interleaved with the other attributes, in the same buffer. The previous poses are forgotten at
+        // beginFrame: no motion. A pass that does not ask for them still works.
+        const uint32_t stride = 52u;
+        auto mixed = hostBuffer(*h, uint64_t(v) * stride * n);
+        std::vector<vk::InstanceOutput> interleaved(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            const uint64_t at = uint64_t(v) * stride * i;
+            interleaved[i].buffer = mixed.slice(at, uint64_t(v) * stride);
+            interleaved[i].previousPositions = mixed.slice(at + 40u, uint64_t(v) * stride - 40u);
+        }
+        vk::VertexLayout one = interleavedLayout();
+        one.stride = stride;
+        one.previousStride = stride;
+        gs.beginFrame(0u);
+        REQUIRE(record(gs, interleaved, one).ok());
+        float still = 0.0f;
+        float same = 0.0f;
+        const auto raw = download<float>(mixed, size_t(v) * 13u * n);
+        for (uint32_t i = 0; i < n; ++i) {
+            for (uint32_t k = 0; k < v; ++k) {
+                const float* x = &raw[(size_t(i) * v + k) * 13u];
+                const Vec3 now{x[0], x[1], x[2]};
+                still = std::max(still, distance(now, Vec3{x[10], x[11], x[12]}));
+                same = std::max(same, distance(now, frame[1][i].positions[k]));
+            }
+        }
+        CHECK(still < 1e-4f);
+        CHECK(same < 1e-4f);
+        gs.beginFrame(0u);
+        REQUIRE(record(gs, outs, interleavedLayout()).ok());
+        CHECK(maxGap(unpackInterleaved(download<float>(out[1], size_t(v) * 10u), v).positions, frame[1][1].positions) <
+              1e-4f);
+
+        // Refused, with nothing recorded.
+        CHECK(setPose(plain.value(), 0u, 0u, true).code == StatusCode::InvalidArgument);
+        CHECK(record(plain.value(), both, layout).code == StatusCode::InvalidArgument);
+        CHECK(record(gs, outs, layout).code == StatusCode::InvalidArgument); // no slice
+        both[1].previousPositions = shared.slice(0u, previousSlice - 16u);
+        CHECK(record(gs, both, layout).code == StatusCode::InvalidArgument); // too small
+        layout.previousStride = 8u;
+        CHECK(record(gs, both, layout).code == StatusCode::InvalidArgument);
+    }
+}

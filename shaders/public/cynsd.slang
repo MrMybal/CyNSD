@@ -50,7 +50,7 @@ public struct CynsdDeformPush {
     public uint vertexCount;
     public uint activeCount;    // slots (A)
     public uint modeCount;      // K
-    public uint boneCount;      // bones per instance in the bone buffer
+    public uint boneCount;      // bones per instance in the bone buffer (current + previous palettes)
     public uint instanceBase;   // first instance of this dispatch
     public uint instanceCount;  // instances of this dispatch
     public uint skinning;       // CYNSD_SKIN_*
@@ -59,10 +59,12 @@ public struct CynsdDeformPush {
     public uint positionOffset; // bytes, CYNSD_NO_ATTRIBUTE = not written
     public uint normalOffset;
     public uint tangentOffset;
-    public uint coeffStride;    // floats per instance in the coefficient buffer (K)
-    public uint reserved0;
-    public uint reserved1;
-    public uint reserved2;
+    public uint coeffStride;    // floats per instance in the coefficient buffer (current + previous)
+    // cynsd_deform_previous only: position of the previous pose. Inside an instance, the previous
+    // coefficients follow the modeCount current ones and the previous palette starts at previousBone.
+    public uint previousStride;     // bytes between two vertices of the previous positions
+    public uint previousBone;
+    public uint previousOffsetBase; // first previous offset in the instance offset buffer
 };
 
 // Mirrors cynsd::vk::ResidualPush (104 bytes).
@@ -80,7 +82,7 @@ public struct CynsdResidualPush {
     public uint normalOffset;
     public uint tangentOffset;
     public uint networkId;
-    public uint reserved0;
+    public uint featureStride;  // floats per instance in the feature buffer (current + previous)
     public float boxMinX;
     public float boxMinY;
     public float boxMinZ;
@@ -89,10 +91,12 @@ public struct CynsdResidualPush {
     public float boxInvExtentZ;
     public float posScale;
     public float nrmScale;
-    public uint reserved1;
-    public uint reserved2;
-    public uint reserved3;
-    public uint reserved4;
+    // cynsd_residual_previous only (see CynsdDeformPush). The previous features follow the
+    // featureDim current ones.
+    public uint previousStride;
+    public uint previousBone;
+    public uint previousOffsetBase;
+    public uint reserved0;
 };
 
 // ---------------------------------------------------------------------------------------------

@@ -94,6 +94,12 @@ session->recordOutputBarrier(cmd, VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT
 * `recordInfer` and `recordDeformPass` can be recorded separately (e.g. MLP early in the frame,
   deform pass next to the engine's skinning), and the coefficients can come from elsewhere
   (`coefficientsOverride`).
+* Motion vectors: with `previousPositions` in the create info and a `previousStride` in the layout, the
+  pass also writes the position of every vertex in the previous pose of its instance, which the host
+  gives with `setInstancePreviousPose` (programs `cynsd_deform_previous`, `cynsd_residual_previous`).
+  The host gives it, instead of the session keeping it, because only the host knows which character an
+  instance index was in the previous frame. No previous pose = no motion. Mode 1 reads the basis once
+  for both poses; Mode 2 evaluates its network twice per vertex.
 * `shaderSource` accepts external SPIR-V (`SpirvLibrary`) when the build uses `CYNSD_EMBED_SPIRV=OFF`.
 
 ### Engine-side inline use
