@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 add_executable(cynsd-tests-vulkan
+    ../allocation_limit.cpp
     main.cpp
     test_vk_parity.cpp
     test_vk_bake.cpp

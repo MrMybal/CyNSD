@@ -1,8 +1,8 @@
 // Copyright (c) 2026 CyNSD Contributors
 // SPDX-License-Identifier: MIT
 //
-// Replaces the global operator new of a test program, to run out of memory on demand without using any.
-// Include it in ONE source file per program (it defines the replacement functions).
+// Makes a test program run out of memory on demand, without using any: allocation_limit.cpp, linked to
+// the program, replaces its global operator new.
 
 #pragma once
 
@@ -12,14 +12,12 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
-#include <new>
 #include <string>
 
 namespace cynsd_test {
 
-inline thread_local std::size_t gAllocationLimit = ~std::size_t(0);
+extern thread_local std::size_t gAllocationLimit;
 
 // While it lives, an allocation of more than `bytes` made by this thread throws std::bad_alloc.
 class AllocationLimit {
@@ -67,17 +65,3 @@ void checkOutOfMemory(const std::string& what, F&& call, std::size_t growth = 4u
 }
 
 } // namespace cynsd_test
-
-void* operator new(std::size_t bytes) {
-    if (bytes <= cynsd_test::gAllocationLimit) {
-        if (void* p = std::malloc(bytes != 0u ? bytes : 1u)) {
-            return p;
-        }
-    }
-    throw std::bad_alloc();
-}
-void* operator new[](std::size_t bytes) { return ::operator new(bytes); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }

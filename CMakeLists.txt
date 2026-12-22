@@ -135,6 +135,7 @@ if(CYNSD_BUILD_TESTS)
     enable_testing()
 
     add_executable(cynsd-tests-cpu
+        tests/allocation_limit.cpp
         tests/cpu/main.cpp
         tests/cpu/test_math_skinning.cpp
         tests/cpu/test_format_crc.cpp
