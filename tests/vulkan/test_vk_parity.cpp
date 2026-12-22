@@ -139,6 +139,34 @@ TEST_CASE("vk deform: GPU pass equals the CPU reference from the same coefficien
     }
 }
 
+TEST_CASE("vk deform: an influence without weight does not decide the signs of a DQS blend (B1)") {
+    CYNSD_REQUIRE_HOST();
+    const float deg = kPi / 180.0f;
+    const Vec3 z{0.0f, 0.0f, 1.0f};
+    auto sk = Skeleton::create({{"a", -1, Vec3{}, Quat{}}, {"b", -1, Vec3{}, Quat{}}, {"c", -1, Vec3{}, Quat{}}});
+    REQUIRE(sk.ok());
+    RestMesh mesh; // the same point, its influences in three orders
+    mesh.positions.assign(3u, Vec3{10.0f, 0.0f, 0.0f});
+    mesh.normals.assign(3u, z);
+    mesh.tangents.assign(3u, Vec4{1.0f, 0.0f, 0.0f, 1.0f});
+    mesh.skinIndices = {0u, 1u, 2u, 0u, /**/ 1u, 2u, 0u, 0u, /**/ 0u, 0u, 2u, 1u};
+    mesh.skinWeights = {0.0f, 0.5f, 0.5f, 0.0f, /**/ 0.5f, 0.5f, 0.0f, 0.0f, /**/ 0.0f, 0.0f, 0.5f, 0.5f};
+    const NsdAsset asset = plainAsset(sk.value(), mesh, SkinningMethod::DualQuaternion, {0u});
+    auto gpu = vk::VkNsdSession::create(h->ctx(), h->queue(), h->commandPool(), asset, mesh.view());
+    REQUIRE_MESSAGE(gpu.ok(), gpu.status().message);
+
+    Pose pose;
+    pose.localRotations = {quatFromAxisAngle(z, 175.0f * deg), quatFromAxisAngle(z, -4.0f * deg),
+                           quatFromAxisAngle(z, -6.0f * deg)};
+    std::vector<Mat3x4> skin(3);
+    REQUIRE(sk.value().computeSkinningMatrices(pose, skin).ok());
+    const Deformed d = gpuDeform(*h, gpu.value(), pose, skin, nullptr);
+    const Vec3 expected{10.0f * std::cos(5.0f * deg), -10.0f * std::sin(5.0f * deg), 0.0f};
+    for (const Vec3& p : d.positions) {
+        CHECK(distance(p, expected) < 1e-4f);
+    }
+}
+
 TEST_CASE("vk session: full GPU pipeline (CyNNL MLP batch + deform) vs CPU") {
     CYNSD_REQUIRE_HOST();
     const BakedArm& b = bakedArm();

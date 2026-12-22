@@ -7,10 +7,15 @@
 #include "cynsd/core/arm_rig.hpp"
 #include "cynsd/core/math.hpp"
 
+#include "cynnl/core/network.hpp"
+#include "cynnl/core/serializer.hpp"
+
 #include <doctest/doctest.h>
 
 #include <cstdio>
 #include <memory>
+#include <utility>
+#include <vector>
 
 namespace cynsd_test {
 
@@ -86,6 +91,31 @@ inline const BakedArm& bakedArm(SkinningMethod skinning = SkinningMethod::Linear
     b->result = std::move(res.value());
     slot = std::move(b);
     return *slot;
+}
+
+// Asset without any correction (zero basis) for a mesh and a skeleton made by hand: the deformation is
+// the skinning alone, whatever the network answers.
+inline NsdAsset plainAsset(const Skeleton& skeleton, const RestMesh& mesh, SkinningMethod skinning,
+                           std::vector<uint32_t> activeBones) {
+    NsdAsset a;
+    a.mode = DeformerMode::NeuralPca;
+    a.skinning = skinning;
+    a.vertexCount = mesh.vertexCount();
+    a.activeVertexCount = a.vertexCount;
+    a.restMeshCrc = positionsCrc(mesh.positions);
+    a.skeleton = skeleton;
+    a.activeBones = std::move(activeBones);
+    a.modeCount = 16u;
+    a.basisPacked.assign(size_t(a.modeCount + 1u) * a.activeVertexCount * 3u, 0u);
+    a.modeScales.assign(size_t(a.modeCount + 1u) * 2u, 0.0f);
+    auto net = cynnl::CpuNetwork::create(
+        bake::networkConfigFor(a.mode, bake::BakePreset::Tiny, a.inputDim(), a.outputDim(), 1e-3f, 3u));
+    REQUIRE(net.ok());
+    auto bytes = cynnl::serializeNetwork(net.value());
+    REQUIRE(bytes.ok());
+    a.networkBytes = std::move(bytes.value());
+    REQUIRE(a.validate().ok());
+    return a;
 }
 
 } // namespace cynsd_test

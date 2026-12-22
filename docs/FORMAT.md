@@ -149,7 +149,8 @@ output = (dp / residualPosScale, dn / residualNrmScale)
 ### Skinning
 
 With `M` the blend of the vertex's four influences (LBS: weighted sum of the 3x4 skinning matrices;
-DQS: hemisphere-aligned weighted sum of unit dual quaternions, normalised; the pivot is influence 0):
+DQS: hemisphere-aligned weighted sum of unit dual quaternions, normalised; the pivot is the
+influence of largest weight, the first one of equals):
 
 ```
 p' = M (p_rest + dp)

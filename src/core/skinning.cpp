@@ -43,10 +43,17 @@ Mat3x4 vertexTransform(SkinningMethod method,
         return r;
     }
 
-    // DQS: blend with hemisphere alignment to the first influence.
+    // DQS: blend with hemisphere alignment to the influence of largest weight (the first one of
+    // equals). An influence that does not count must not decide the signs of the others.
     Quat real{0.0f, 0.0f, 0.0f, 0.0f};
     Quat dual{0.0f, 0.0f, 0.0f, 0.0f};
-    const Quat pivot = dqs[idx[0]].real;
+    uint32_t heaviest = 0;
+    for (uint32_t k = 1; k < kMaxInfluences; ++k) {
+        if (w[k] > w[heaviest]) {
+            heaviest = k;
+        }
+    }
+    const Quat pivot = dqs[idx[heaviest]].real;
     for (uint32_t k = 0; k < kMaxInfluences; ++k) {
         float wk = w[k];
         if (wk == 0.0f) {

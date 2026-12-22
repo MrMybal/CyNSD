@@ -178,7 +178,17 @@ public CynsdAffine cynsdBlendLbs(CynsdBone b[4], float4 w) {
 public CynsdAffine cynsdBlendDqs(CynsdBone b[4], float4 w) {
     float4 real = float4(0.0);
     float4 dual = float4(0.0);
+    // Signs follow the influence of largest weight (the first one of equals): an influence that does
+    // not count must not decide for the others.
     float4 pivot = b[0].real;
+    float pivotWeight = w[0];
+    [ForceUnroll]
+    for (int k = 1; k < 4; ++k) {
+        if (w[k] > pivotWeight) {
+            pivot = b[k].real;
+            pivotWeight = w[k];
+        }
+    }
     [ForceUnroll]
     for (int k = 0; k < 4; ++k) {
         float wk = w[k];
@@ -201,7 +211,7 @@ public CynsdAffine cynsdBlendDqs(CynsdBone b[4], float4 w) {
     return cynsdAffineFromRT(real, t.xyz);
 }
 
-// b[k] = bone of influence k (loaded even when its weight is 0: the DQS pivot is influence 0).
+// b[k] = bone of influence k. The bones of influences without weight are not used.
 public CynsdAffine cynsdVertexTransform(uint skinning, CynsdBone b[4], float4 w) {
     if (skinning == CYNSD_SKIN_DQS) {
         return cynsdBlendDqs(b, w);

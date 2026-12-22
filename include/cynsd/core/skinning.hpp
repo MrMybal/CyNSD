@@ -22,7 +22,7 @@ namespace cynsd {
 void computeDualQuats(std::span<const Mat3x4> skin, std::span<DualQuat> out) noexcept;
 
 // Transform of one vertex: LBS = sum w_b M_b, DQS = rigid matrix of the normalised blended dual
-// quaternion (each dual quaternion aligned to the hemisphere of the first influence).
+// quaternion (each dual quaternion aligned to the hemisphere of the influence of largest weight).
 [[nodiscard]] Mat3x4 vertexTransform(SkinningMethod method,
                                      const uint32_t* indices4,
                                      const float* weights4,

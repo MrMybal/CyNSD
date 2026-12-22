@@ -20,6 +20,12 @@ Distribution des sources du Cy Neural Skinning Deformer. La version de la biblio
 - Les builds GPU demandent un pilote/loader Vulkan compatible et la compilation Slang. La validation demande aussi les couches de validation.
 - Les presets CMake nécessitent 3.25+ ; la configuration directe accepte 3.23+. L’installation du paquet demande CyNNL installé ; les règles actuelles couvrent bibliothèques, en-têtes et module Slang, sans CLI ni manuel.
 
+## Non publié
+
+Corrections de l’audit du 22 décembre 2026, pas encore publiées sous un nouveau numéro de version.
+
+- **B1, un os sans poids ne retourne plus un sommet (DQS).** Les signes des quaternions duaux étaient alignés sur la première influence, même quand son poids valait 0. Avec un os inutilisé tourné de 175° en tête de liste, un sommet partait de l’autre côté du personnage. C’est maintenant l’influence de plus fort poids qui décide, sur CPU, dans les shaders et dans le module Slang. Un sommet dont la première influence est la plus lourde garde exactement son résultat : rien ne change pour un maillage aux poids triés. Un asset DQS préparé sur un maillage aux poids non triés mérite un nouveau bake : ses corrections ont pu apprendre le mauvais mélange.
+
 ## Problèmes et références
 
 Aucune liste de bugs détaillée par livraison n’est maintenue ici. Consulter le [suivi des problèmes](https://github.com/MrMybal/CyNSD/issues) et le [guide de dépannage](Documentation/Documentation.html#/fr/troubleshooting) pour les difficultés d’intégration.

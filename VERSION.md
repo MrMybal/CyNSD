@@ -20,6 +20,12 @@ Source distribution of the Cy Neural Skinning Deformer. The library version is i
 - GPU builds require a compatible Vulkan driver/loader and Slang compilation. Validation additionally requires the validation layers.
 - CMake presets need 3.25+; direct configuration supports 3.23+. Package installation needs an installed CyNNL dependency; the current install rules cover libraries, headers and the Slang module, not the CLI or manual.
 
+## Unreleased
+
+Corrections of the audit of 2026-12-22, not yet released under a new version number.
+
+- **B1, a bone without weight no longer turns a vertex inside out (DQS).** The signs of the dual quaternions were aligned with the first influence, even when its weight was 0. With an unused bone turned by 175° listed first, a vertex landed on the other side of the character. The influence of largest weight now decides, on the CPU, in the shaders and in the Slang module. Vertices whose first influence is the heaviest keep their exact result, so nothing changes for a mesh whose weights are sorted. A DQS asset baked on a mesh with unsorted weights is worth baking again: its corrections may have learned the wrong blend.
+
 ## Issues and references
 
 No separate bug-by-bug release list is maintained here. Consult the [issue tracker](https://github.com/MrMybal/CyNSD/issues) for reports and use the [troubleshooting guide](Documentation/Documentation.html#/en/troubleshooting) for integration problems.

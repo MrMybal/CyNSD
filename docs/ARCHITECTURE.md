@@ -66,7 +66,7 @@ of characters of one rig.
 ### Skinning and frame
 
 LBS blends the four 3x4 matrices; DQS blends unit dual quaternions aligned to the hemisphere of
-influence 0 (the C++ and Slang code are line-for-line identical, see `include/cynsd/core/math.hpp`,
+the influence of largest weight (the C++ and Slang code are line-for-line identical, see `include/cynsd/core/math.hpp`,
 `src/core/skinning.cpp`, `shaders/public/cynsd.slang`). Normals are corrected in rest space then
 transformed by the blended 3x3; tangents are re-orthogonalised against the new normal (with a
 fallback for degenerate rest tangents), handedness preserved.
