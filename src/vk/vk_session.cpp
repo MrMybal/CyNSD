@@ -5,6 +5,7 @@
 
 #include "cynsd/core/math.hpp"
 #include "cynsd/core/skeleton.hpp"
+#include "cynsd/core/skinning.hpp"
 
 #include "cynnl/core/serializer.hpp"
 #include "cynnl/vk/compute_kernel.hpp"
@@ -268,6 +269,9 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
         if (idx >= boneCount) {
             return Status::error(StatusCode::OutOfRange, "VkNsdSession: skin index out of the skeleton");
         }
+    }
+    if (auto st = checkSkinWeights(mesh.skinWeights); !st.ok()) {
+        return st;
     }
 
     auto impl = std::make_unique<Impl>();

@@ -20,8 +20,13 @@ Result<Skeleton> Skeleton::create(std::vector<Bone> bones) {
             return Status::error(StatusCode::InvalidArgument,
                                  "Skeleton::create: bone " + std::to_string(i) + " must have parent < index");
         }
+        const Vec3 t = bones[i].restTranslation;
+        if (!std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z)) {
+            return Status::error(StatusCode::InvalidArgument,
+                                 "Skeleton::create: rest translation of bone " + std::to_string(i) + " is not finite");
+        }
         const Quat q = bones[i].restRotation;
-        if (std::fabs(dot(q, q) - 1.0f) > 1e-3f) {
+        if (!(std::fabs(dot(q, q) - 1.0f) <= 1e-3f)) { // written so that NaN is refused
             return Status::error(StatusCode::InvalidArgument,
                                  "Skeleton::create: rest rotation of bone " + std::to_string(i) + " is not unit");
         }

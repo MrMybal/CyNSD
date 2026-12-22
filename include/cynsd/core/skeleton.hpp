@@ -32,7 +32,8 @@ class Skeleton {
 public:
     Skeleton() = default;
 
-    // Bones must be ordered parents first (parent < index). Computes the rest globals and inverse binds.
+    // Bones must be ordered parents first (parent < index), with finite translations and unit rotations.
+    // Computes the rest globals and inverse binds.
     [[nodiscard]] static Result<Skeleton> create(std::vector<Bone> bones);
 
     [[nodiscard]] uint32_t boneCount() const noexcept { return static_cast<uint32_t>(bones_.size()); }

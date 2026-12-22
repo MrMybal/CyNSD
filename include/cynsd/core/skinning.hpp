@@ -29,6 +29,17 @@ void computeDualQuats(std::span<const Mat3x4> skin, std::span<DualQuat> out) noe
                                      std::span<const Mat3x4> skin,
                                      std::span<const DualQuat> dualQuats) noexcept;
 
+// Skin weights (kMaxInfluences per vertex) must be finite and sum to 1 within kSkinWeightTolerance:
+// with linear skinning a sum of 0.9 pulls the vertex towards the origin. skinMesh, restSpaceDeltas (hence
+// the baker) and VkNsdSession::create refuse other weights (InvalidArgument, with the first wrong vertex).
+inline constexpr float kSkinWeightTolerance = 1e-3f;
+[[nodiscard]] Status checkSkinWeights(std::span<const float> weights);
+
+// Divides the weights of every vertex by their sum, for a host whose weights are quantised or were cut
+// down to four influences. A vertex whose weights are not finite or have no positive sum is an error,
+// and nothing is changed then.
+[[nodiscard]] Status normalizeSkinWeights(std::span<float> weights);
+
 // Applies the rule above to every vertex. dp / dn: optional rest-space deltas (empty = none).
 // dualQuats may be empty (computed from `skin` when DQS is used). Runs on CyNNL's executor.
 [[nodiscard]] Status skinMesh(SkinningMethod method,

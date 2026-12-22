@@ -349,3 +349,22 @@ TEST_CASE("memory: running out of memory is a Status, not an exception (B3)") {
         checkOutOfMemory("bakeDeformer", [&] { return bake::bakeDeformer(in, settings).status(); }, 2u);
     }
 }
+
+TEST_CASE("format: values that are not finite are refused (B4)") {
+    const NsdAsset a = makeSmallAsset(DeformerMode::NeuralPca, false);
+    const std::vector<uint8_t> good = serializeAsset(a).value();
+    const float nan = std::nanf("");
+    for (const size_t field : {36u, 40u, 44u, 48u, 52u, 56u, 60u}) { // translation, rotation of bone 1
+        CAPTURE(field);
+        std::vector<uint8_t> file = good;
+        patchSection(file, "BONE", 64u + field, &nan, 4u);
+        CHECK(deserializeAsset(file).status().code == StatusCode::InvalidArgument);
+    }
+    // The last FP16 of the basis: NaN, +inf, -inf.
+    for (const uint16_t half : {uint16_t(0x7E00u), uint16_t(0x7C00u), uint16_t(0xFC00u)}) {
+        CAPTURE(half);
+        std::vector<uint8_t> file = good;
+        patchSection(file, "BASE", a.basisBytes() - 2u, &half, 2u);
+        CHECK(deserializeAsset(file).status().code == StatusCode::InvalidArgument);
+    }
+}

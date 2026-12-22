@@ -49,6 +49,7 @@ A reader rejects unknown tags, duplicate tags, sections that overlap or leave th
 mismatch (`StatusCode::ChecksumMismatch`); structural errors return `StatusCode::InvalidFormat`.
 Every size is checked against the size of its section before anything is allocated. The vertex count of
 a Mode 2 file has no such section, hence its limit of 16 777 216 (`kMaxVertices`, in both modes).
+Bone translations and rotations (unit), MSCL values and BASE values must be finite (`InvalidArgument`).
 
 ### Sections
 

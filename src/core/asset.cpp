@@ -114,6 +114,15 @@ bool allFinite(std::span<const float> v) {
     return true;
 }
 
+// Packed FP16 pairs: infinities and NaN have all their exponent bits set.
+bool allFiniteHalves(std::span<const uint32_t> words) {
+    uint32_t bad = 0u;
+    for (uint32_t w : words) {
+        bad |= static_cast<uint32_t>((w & 0x7C00u) == 0x7C00u) | static_cast<uint32_t>((w & 0x7C000000u) == 0x7C000000u);
+    }
+    return bad == 0u;
+}
+
 } // namespace
 
 void packBasisEntry(Vec3 dp, Vec3 dn, uint32_t out[3]) noexcept {
@@ -193,6 +202,9 @@ Status NsdAsset::validate() const try {
         }
         if (modeScales.size() != size_t(modeCount + 1u) * 2u || !allFinite(modeScales)) {
             return Status::error(StatusCode::InvalidArgument, "NsdAsset: modeScales size mismatch or non-finite");
+        }
+        if (!allFiniteHalves(basisPacked)) {
+            return Status::error(StatusCode::InvalidArgument, "NsdAsset: basisPacked holds a value that is not finite");
         }
     } else if (mode == DeformerMode::PerVertexResidual) {
         if (!basisPacked.empty() || !modeScales.empty()) {

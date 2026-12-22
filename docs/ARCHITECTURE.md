@@ -69,7 +69,8 @@ LBS blends the four 3x4 matrices; DQS blends unit dual quaternions aligned to th
 the influence of largest weight (the C++ and Slang code are line-for-line identical, see `include/cynsd/core/math.hpp`,
 `src/core/skinning.cpp`, `shaders/public/cynsd.slang`). Normals are corrected in rest space then
 transformed by the blended 3x3; tangents are re-orthogonalised against the new normal (with a
-fallback for degenerate rest tangents), handedness preserved.
+fallback for degenerate rest tangents), handedness preserved. The four weights of a vertex must sum to
+1 within 0.001, otherwise the mesh is refused; `normalizeSkinWeights` prepares 8-bit or truncated weights.
 
 ## Runtime API (`cynsd::vk::VkNsdSession`)
 

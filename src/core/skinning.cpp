@@ -5,9 +5,55 @@
 
 #include "cynnl/core/thread_pool.hpp"
 
+#include <cmath>
+#include <string>
 #include <vector>
 
 namespace cynsd {
+
+namespace {
+
+Status badWeights(size_t vertex, float sum, const char* rule) {
+    return Status::error(StatusCode::InvalidArgument, "cynsd: skin weights of vertex " + std::to_string(vertex) +
+                                                          " have the sum " + std::to_string(sum) + ", " + rule);
+}
+
+float weightSum(const float* w) noexcept { return w[0] + w[1] + w[2] + w[3]; }
+static_assert(kMaxInfluences == 4u);
+
+} // namespace
+
+Status checkSkinWeights(std::span<const float> weights) {
+    if (weights.size() % kMaxInfluences != 0u) {
+        return Status::error(StatusCode::InvalidArgument, "cynsd: skin weights must hold 4 values per vertex");
+    }
+    for (size_t i = 0; i < weights.size(); i += kMaxInfluences) {
+        const float sum = weightSum(&weights[i]);
+        if (!(std::fabs(sum - 1.0f) <= kSkinWeightTolerance)) { // NaN and infinities are refused too
+            return badWeights(i / kMaxInfluences, sum, "not 1 (see normalizeSkinWeights)");
+        }
+    }
+    return Status::success();
+}
+
+Status normalizeSkinWeights(std::span<float> weights) {
+    if (weights.size() % kMaxInfluences != 0u) {
+        return Status::error(StatusCode::InvalidArgument, "cynsd: skin weights must hold 4 values per vertex");
+    }
+    for (size_t i = 0; i < weights.size(); i += kMaxInfluences) {
+        const float sum = weightSum(&weights[i]);
+        if (!(sum > 1e-6f) || !std::isfinite(sum)) {
+            return badWeights(i / kMaxInfluences, sum, "which cannot be normalised");
+        }
+    }
+    for (size_t i = 0; i < weights.size(); i += kMaxInfluences) {
+        const float sum = weightSum(&weights[i]);
+        for (size_t k = 0; k < kMaxInfluences; ++k) {
+            weights[i + k] /= sum;
+        }
+    }
+    return Status::success();
+}
 
 void computeDualQuats(std::span<const Mat3x4> skin, std::span<DualQuat> out) noexcept {
     const size_t n = std::min(skin.size(), out.size());
@@ -93,7 +139,7 @@ Status checkMesh(const MeshView& mesh, std::span<const Mat3x4> skin) {
             return Status::error(StatusCode::OutOfRange, "cynsd: skin index out of range of the matrix palette");
         }
     }
-    return Status::success();
+    return checkSkinWeights(mesh.skinWeights);
 }
 
 } // namespace

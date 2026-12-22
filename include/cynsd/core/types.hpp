@@ -80,7 +80,8 @@ inline constexpr uint32_t kMaxVertices = 1u << 24;
 inline constexpr uint32_t kInvalidSlot = 0xFFFFFFFFu;
 
 // Rest-pose mesh as an engine provides it (non-owning views). Skin data: 4 influences per vertex,
-// bone indices into the skeleton, weights summing to 1 (unused influences: weight 0).
+// bone indices into the skeleton, weights summing to 1 (unused influences: weight 0; checked, see
+// checkSkinWeights and normalizeSkinWeights in skinning.hpp).
 struct MeshView {
     std::span<const Vec3> restPositions;
     std::span<const Vec3> restNormals;

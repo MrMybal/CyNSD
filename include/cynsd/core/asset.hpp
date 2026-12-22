@@ -93,7 +93,7 @@ struct NsdAsset {
     }
     [[nodiscard]] uint64_t basisBytes() const noexcept { return basisPacked.size() * sizeof(uint32_t); }
 
-    // Structural checks (sizes, ranges, mode-specific requirements).
+    // Structural checks (sizes, ranges, finite values, mode-specific requirements).
     [[nodiscard]] Status validate() const;
 };
 

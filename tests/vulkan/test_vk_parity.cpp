@@ -12,6 +12,7 @@
 #include "cynnl/core/parity.hpp"
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace cynsd_vk_test;
@@ -512,4 +513,25 @@ TEST_CASE("vk session: running out of memory is a Status, not an exception (B3)"
     checkOutOfMemory("VkNsdSession::create", [&] {
         return vk::VkNsdSession::create(h->ctx(), h->queue(), h->commandPool(), asset, mesh.view(), info).status();
     });
+}
+
+TEST_CASE("vk session: weights that are not finite or whose sum is not 1 are refused (B4)") {
+    CYNSD_REQUIRE_HOST();
+    auto sk = Skeleton::create({{"a", -1, Vec3{}, Quat{}}});
+    REQUIRE(sk.ok());
+    RestMesh mesh;
+    mesh.positions.assign(3u, Vec3{10.0f, 0.0f, 0.0f});
+    mesh.normals.assign(3u, Vec3{0.0f, 0.0f, 1.0f});
+    mesh.skinIndices.assign(12u, 0u);
+    mesh.skinWeights = {1, 0, 0, 0, 0.5f, 0.5f, 0, 0, 0.25f, 0.25f, 0.25f, 0.25f};
+    const NsdAsset asset = plainAsset(sk.value(), mesh, SkinningMethod::Linear, {0u});
+    const auto create = [&] {
+        return vk::VkNsdSession::create(h->ctx(), h->queue(), h->commandPool(), asset, mesh.view()).status();
+    };
+    CHECK(create().ok());
+    for (const float bad : {0.15f, std::nanf(""), std::numeric_limits<float>::infinity()}) {
+        CAPTURE(bad);
+        mesh.skinWeights[11] = bad;
+        CHECK(create().code == StatusCode::InvalidArgument);
+    }
 }

@@ -6,7 +6,11 @@
 #include "cynsd/core/skeleton.hpp"
 #include "cynsd/core/skinning.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
+#include <string>
 #include <vector>
 
 using namespace cynsd;
@@ -159,4 +163,80 @@ TEST_CASE("skeleton: pose features are zero at rest and ignore the root") {
     for (size_t i = 0; i < f1.size(); ++i) {
         CHECK(f1[i] == doctest::Approx(f2[i]));
     }
+}
+
+TEST_CASE("skeleton: a rest pose that is not finite is refused (B4)") {
+    const float nan = std::nanf("");
+    const float inf = std::numeric_limits<float>::infinity();
+    const auto create = [](Vec3 t, Quat q) {
+        return Skeleton::create({{"root", -1, Vec3{}, Quat{}}, {"child", 0, t, q}}).status();
+    };
+    CHECK(create(Vec3{1.0f, 2.0f, 3.0f}, Quat{}).ok());
+    for (const float bad : {nan, inf, -inf}) {
+        CAPTURE(bad);
+        for (const Quat q : {Quat{bad, 0, 0, 1}, Quat{0, bad, 0, 1}, Quat{0, 0, bad, 1}, Quat{0, 0, 0, bad}}) {
+            CHECK(create(Vec3{}, q).code == StatusCode::InvalidArgument);
+        }
+        for (const Vec3 t : {Vec3{bad, 0, 0}, Vec3{0, bad, 0}, Vec3{0, 0, bad}}) {
+            CHECK(create(t, Quat{}).code == StatusCode::InvalidArgument);
+        }
+    }
+    CHECK(create(Vec3{}, Quat{0, 0, 0, 0.9f}).code == StatusCode::InvalidArgument); // as before
+}
+
+TEST_CASE("skinning: weights that are not finite or whose sum is not 1 are refused (B4)") {
+    const float nan = std::nanf("");
+    const float inf = std::numeric_limits<float>::infinity();
+    const float third = 1.0f / 3.0f;
+    RestMesh mesh;
+    mesh.positions.assign(5u, Vec3{100.0f, 0.0f, 0.0f});
+    mesh.normals.assign(5u, Vec3{0.0f, 0.0f, 1.0f});
+    mesh.skinIndices.assign(20u, 0u);
+    for (uint32_t v = 0; v < 5u; ++v) {
+        mesh.skinWeights.insert(mesh.skinWeights.end(), {third, third, third, 0.0f});
+    }
+    const std::vector<Mat3x4> skin(1u); // identity: the mesh must stay where it is
+    std::vector<Vec3> out(5u);
+    DeformOutput o;
+    o.positions = out;
+    const auto skinned = [&](SkinningMethod m) { return skinMesh(m, mesh.view(), {}, {}, skin, o); };
+
+    using W = std::array<float, 4>;
+    for (const SkinningMethod m : {SkinningMethod::Linear, SkinningMethod::DualQuaternion}) {
+        CHECK(skinned(m).ok());
+        for (const W& bad : {W{0.5f, 0.4f, 0, 0}, W{0.6f, 0.6f, 0, 0}, W{0, 0, 0, 0}, W{nan, 1, 0, 0}, W{0, 0, 0, nan},
+                             W{inf, 0, 0, 0}, W{inf, -inf, 1, 0}}) {
+            CAPTURE(bad[0]);
+            CAPTURE(bad[1]);
+            const RestMesh good = mesh;
+            std::copy(bad.begin(), bad.end(), &mesh.skinWeights[4u * 3u]);
+            const Status st = skinned(m);
+            CHECK(st.code == StatusCode::InvalidArgument); // it was: 0.9 -> the vertex 10 units nearer to the origin
+            CHECK(st.message.find("vertex 3") != std::string::npos);
+            std::vector<Vec3> dp(5u);
+            CHECK(restSpaceDeltas(m, mesh.view(), skin, mesh.positions, {}, dp, {}).code == StatusCode::InvalidArgument);
+            mesh = good;
+        }
+    }
+}
+
+TEST_CASE("skinning: normalizeSkinWeights repairs the weights of a host, or changes nothing (B4)") {
+    // 8-bit weights, and weights cut from 8 to 4 influences.
+    std::vector<float> w = {127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 0.0f, 0.3f, 0.3f, 0.2f, 0.1f, 1.0f, 0.0f, 0.0f, 0.0f};
+    CHECK(!checkSkinWeights(w).ok());
+    REQUIRE(normalizeSkinWeights(w).ok());
+    CHECK(checkSkinWeights(w).ok());
+    CHECK(w[0] == 0.5f);
+    CHECK(w[4] == doctest::Approx(1.0 / 3.0));
+    CHECK(w[7] == doctest::Approx(1.0 / 9.0));
+    CHECK(w[8] == 1.0f);
+    for (const float bad : {std::nanf(""), std::numeric_limits<float>::infinity(), -0.3f}) {
+        CAPTURE(bad);
+        std::vector<float> v = {0.5f, 0.4f, 0.0f, 0.0f, 0.3f, bad, 0.0f, 0.0f};
+        const std::vector<float> before = v;
+        CHECK(normalizeSkinWeights(v).code == StatusCode::InvalidArgument);
+        CHECK(std::equal(v.begin(), v.begin() + 5, before.begin()));
+    }
+    CHECK(!checkSkinWeights(std::span<const float>(w).first(5)).ok());
+    CHECK(checkSkinWeights({}).ok());
 }
