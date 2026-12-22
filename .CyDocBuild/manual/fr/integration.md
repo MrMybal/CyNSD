@@ -5,7 +5,7 @@ description: Embarquer CyNSD ou utiliser un paquet CMake installé.
 section: Manuel CyNSD
 order: 50
 parent: overview
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 
@@ -24,7 +24,7 @@ Placer les deux checkouts à ces emplacements du projet. Activer Vulkan et lier 
 
 ## Paquet installé {#installed}
 
-Utiliser un paquet CyNNL installé compatible 0.4 et activer `CYNSD_USE_INSTALLED_CYNNL` ainsi que `CYNSD_INSTALL` :
+Utiliser un paquet CyNNL installé, 0.4.2 ou plus récent, et activer `CYNSD_USE_INSTALLED_CYNNL` ainsi que `CYNSD_INSTALL` :
 
 ~~~sh
 cmake -S . -B build/install -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNSD_ENABLE_VULKAN=OFF -DCYNSD_USE_INSTALLED_CYNNL=ON -DCYNSD_INSTALL=ON -DCYNSD_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=out/cynsd

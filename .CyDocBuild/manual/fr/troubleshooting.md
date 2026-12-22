@@ -5,7 +5,7 @@ description: Diagnostiquer les problèmes de compilation, périphérique, asset 
 section: Manuel CyNSD
 order: 90
 parent: overview
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 
@@ -13,7 +13,7 @@ sourceRevision: 1
 
 **Symptôme :** CMake signale l’absence des sources CyNNL ou de l’en-tête doctest.
 
-Définir `CYNNL_DIR` vers un checkout en version 0.4.0 ou ultérieure, ou choisir `CYNSD_USE_INSTALLED_CYNNL=ON` pour un paquet installé. L’organisation par défaut comporte deux dossiers voisins, `CyNSD` et `CyNNL`. Pour les tests, fournir `CYNSD_DOCTEST_DIR` ou un paquet doctest installé si le checkout CyNNL ne contient pas l’en-tête embarqué. Reconfigurer et vérifier la dépendance indiquée par CMake.
+Définir `CYNNL_DIR` vers un checkout en version 0.4.2 ou ultérieure, ou choisir `CYNSD_USE_INSTALLED_CYNNL=ON` pour un paquet installé. L’organisation par défaut comporte deux dossiers voisins, `CyNSD` et `CyNNL`. Pour les tests, fournir `CYNSD_DOCTEST_DIR` ou un paquet doctest installé si le checkout CyNNL ne contient pas l’en-tête embarqué. Reconfigurer et vérifier la dépendance indiquée par CMake.
 
 ## Échec de preset ou de compilateur {#build}
 
@@ -31,7 +31,11 @@ Vérifier que la bibliothèque est compilée avec `CYNSD_ENABLE_VULKAN=ON` et qu
 
 **Symptôme :** Le chargement renvoie `InvalidFormat`/`ChecksumMismatch` ou la création de session refuse le maillage au repos.
 
-Lire le message du statut retourné. Conserver le fichier `.cynsd` complet, ne pas modifier ses octets et refaire le bake s’il est tronqué ou incompatible. Les lecteurs du format 1 refusent les sections inconnues et les autres versions. Pour un CRC du maillage différent, utiliser exactement les positions et l’ordre des sommets du bake ou régénérer l’asset pour le maillage modifié. Désactiver un contrôle ne répare pas les données incompatibles.
+Lire le message du statut retourné. Conserver le fichier `.cynsd` complet, ne pas modifier ses octets et refaire le bake s’il est tronqué ou incompatible. Les lecteurs du format 1 refusent les sections inconnues et les autres versions. Pour un CRC du maillage différent, utiliser exactement les positions et l’ordre des sommets du bake ou régénérer l’asset pour le maillage modifié. Désactiver un contrôle ne répare pas les données incompatibles. Un asset contient au plus 16 777 216 sommets, et les valeurs non finies sont refusées.
+
+**Symptôme :** Le statut indique que la somme des poids de skinning d’un sommet n’est pas 1.
+
+Les poids sont sur 8 bits, ont été réduits à quatre influences ou sont endommagés. Appeler `cynsd::normalizeSkinWeights` sur la copie donnée à CyNSD, pour le bake et à l’exécution. Avant ce contrôle, une somme de 0,9 rapprochait le sommet de l’origine de 10 % sans message.
 
 ## Erreur de validation trop élevée {#accuracy}
 

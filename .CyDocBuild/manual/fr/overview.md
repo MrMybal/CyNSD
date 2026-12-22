@@ -5,13 +5,13 @@ description: Apprendre des corrections hors ligne et les évaluer dans un moteur
 section: Manuel CyNSD
 order: 0
 
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 
 ## Rôle de CyNSD {#purpose}
 
-CyNSD (Cy Neural Skinning Deformer) est une bibliothèque C++20 destinée aux développeurs de moteurs et d’outils d’animation. Elle apprend des corrections de muscles, de volume et de plis à partir de maillages de référence posés, puis les applique avant le skinning linéaire (LBS) ou par quaternions duaux (DQS). Le cœur ne dépend pas de Vulkan ; le runtime GPU optionnel utilise Slang et Vulkan 1.3/1.4 à travers CyNNL 0.4.0.
+CyNSD (Cy Neural Skinning Deformer) est une bibliothèque C++20 destinée aux développeurs de moteurs et d’outils d’animation. Elle apprend des corrections de muscles, de volume et de plis à partir de maillages de référence posés, puis les applique avant le skinning linéaire (LBS) ou par quaternions duaux (DQS). Le cœur ne dépend pas de Vulkan ; le runtime GPU optionnel utilise Slang et Vulkan 1.3/1.4 à travers CyNNL 0.4.2.
 
 CyNSD 0.1.0 est disponible sous forme de sources. Un asset `.cynsd` est préparé une fois par type de personnage, puis utilisé par plusieurs instances du même rig. CyNSD ne fournit pas de plug-in DCC ni d’éditeur de personnages autonome.
 
@@ -41,4 +41,4 @@ Les positions conservent l’unité et le repère du maillage au repos. `metersP
 
 ## Licence et dépendances {#license}
 
-CyNSD utilise la licence MIT. CyNNL 0.4.0 est sa bibliothèque obligatoire. Vulkan, volk, les en-têtes Vulkan et Slang concernent le build GPU optionnel ; doctest sert aux tests. Ce manuel utilise le lecteur CyDoc 0.2.0 sous sa propre licence MIT, conservée dans la documentation distribuée. Voir l’[index des licences et dépendances](https://github.com/MrMybal/CyNSD/blob/main/README.fr.md#licence).
+CyNSD utilise la licence MIT. CyNNL 0.4.2 est sa bibliothèque obligatoire. Vulkan, volk, les en-têtes Vulkan et Slang concernent le build GPU optionnel ; doctest sert aux tests. Ce manuel utilise le lecteur CyDoc 0.2.0 sous sa propre licence MIT, conservée dans la documentation distribuée. Voir l’[index des licences et dépendances](https://github.com/MrMybal/CyNSD/blob/main/README.fr.md#licence).

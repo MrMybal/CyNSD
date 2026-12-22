@@ -5,7 +5,7 @@ description: Comprendre les cibles, la reconstruction des corrections et le pers
 section: Manuel CyNSD
 order: 60
 parent: overview
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 
@@ -41,7 +41,7 @@ Le réseau par sommet reçoit la position au repos normalisée dans la boîte en
 
 ## Skinning et repère tangent {#skinning}
 
-LBS mélange quatre matrices 3×4 en ordre ligne. DQS mélange des quaternions duaux unitaires, avec alignement des signes sur l’hémisphère de l’influence zéro. Le CPU et le module Slang public emploient les mêmes opérations. Les normales sont corrigées au repos puis transformées par le 3×3 mélangé. Les tangentes sont réorthogonalisées face au résultat, avec un repli pour les tangentes au repos dégénérées ; leur orientation est conservée.
+LBS mélange quatre matrices 3×4 en ordre ligne. DQS mélange des quaternions duaux unitaires, avec alignement des signes sur l’hémisphère de l’influence de plus fort poids. Le CPU et le module Slang public emploient les mêmes opérations. Les normales sont corrigées au repos puis transformées par le 3×3 mélangé. Les tangentes sont réorthogonalisées face au résultat, avec un repli pour les tangentes au repos dégénérées ; leur orientation est conservée.
 
 ~~~text
 p' = M (p_rest + dp)

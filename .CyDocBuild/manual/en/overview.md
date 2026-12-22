@@ -5,13 +5,13 @@ description: Learn corrective skinning offline and evaluate it in an engine.
 section: CyNSD manual
 order: 0
 
-revision: 1
+revision: 2
 ---
 
 
 ## What CyNSD does {#purpose}
 
-CyNSD (Cy Neural Skinning Deformer) is a C++20 library for engine and animation-tool developers. It learns muscle, volume and wrinkle corrections from posed ground-truth meshes, then applies those corrections before linear blend skinning (LBS) or dual-quaternion skinning (DQS). The core has no Vulkan dependency; the optional GPU runtime uses Slang and Vulkan 1.3/1.4 through CyNNL 0.4.0.
+CyNSD (Cy Neural Skinning Deformer) is a C++20 library for engine and animation-tool developers. It learns muscle, volume and wrinkle corrections from posed ground-truth meshes, then applies those corrections before linear blend skinning (LBS) or dual-quaternion skinning (DQS). The core has no Vulkan dependency; the optional GPU runtime uses Slang and Vulkan 1.3/1.4 through CyNNL 0.4.2.
 
 CyNSD 0.1.0 is available as source. Bake a reusable `.cynsd` asset once per character type, then evaluate multiple instances of the same rig. It is not a DCC plug-in or a standalone character editor.
 
@@ -41,4 +41,4 @@ Positions stay in the rest mesh's unit and coordinate frame. `metersPerUnit` con
 
 ## License and dependencies {#license}
 
-CyNSD uses the MIT license. CyNNL 0.4.0 is its required library. Vulkan, volk, Vulkan headers and Slang belong to the optional GPU build; doctest is for tests. This manual uses the CyDoc 0.2.0 reader under its own MIT license, retained in the distributed documentation. See the repository's [license and dependency index](https://github.com/MrMybal/CyNSD#license).
+CyNSD uses the MIT license. CyNNL 0.4.2 is its required library. Vulkan, volk, Vulkan headers and Slang belong to the optional GPU build; doctest is for tests. This manual uses the CyDoc 0.2.0 reader under its own MIT license, retained in the distributed documentation. See the repository's [license and dependency index](https://github.com/MrMybal/CyNSD#license).

@@ -5,7 +5,7 @@ description: Build the CPU or Vulkan targets and generate your first asset.
 section: CyNSD manual
 order: 10
 parent: overview
-revision: 1
+revision: 2
 ---
 
 
@@ -13,7 +13,7 @@ revision: 1
 
 Use a C++20 compiler, Ninja and **CMake 3.25 or later for the supplied presets** (preset schema 6). Direct CMake configuration needs 3.23 or later. MSVC 2022, Clang 17+ or GCC 13+ are suitable toolchains. On Windows run compilation from an x64 MSVC developer environment.
 
-Place CyNNL 0.4.0 next to CyNSD or set `-DCYNNL_DIR=...` to its checkout. An installed CyNNL package can be selected with `-DCYNSD_USE_INSTALLED_CYNNL=ON`. Tests need doctest, normally taken from CyNNL's `third_party/doctest`; an installed package or `CYNSD_DOCTEST_DIR` is also accepted.
+Place CyNNL 0.4.2 next to CyNSD or set `-DCYNNL_DIR=...` to its checkout. An installed CyNNL package can be selected with `-DCYNSD_USE_INSTALLED_CYNNL=ON`. Tests need doctest, normally taken from CyNNL's `third_party/doctest`; an installed package or `CYNSD_DOCTEST_DIR` is also accepted.
 
 ~~~sh
 git clone https://github.com/MrMybal/CyNNL.git
@@ -21,7 +21,7 @@ git clone https://github.com/MrMybal/CyNSD.git
 cd CyNSD
 ~~~
 
-Use a CyNNL checkout whose project version is at least 0.4.0. The dependency is not downloaded by CyNSD's CMake configuration.
+Use a CyNNL checkout whose project version is at least 0.4.2. The dependency is not downloaded by CyNSD's CMake configuration.
 
 ## CPU build {#cpu}
 

@@ -5,7 +5,7 @@ description: Record batched inference and deformation in the engine command buff
 section: CyNSD manual
 order: 40
 parent: overview
-revision: 1
+revision: 2
 ---
 
 
@@ -21,7 +21,7 @@ if (!created.ok()) return created.status();
 auto session = std::move(created.value());
 ~~~
 
-This setup fragment assumes a function returning `Status` and engine-owned inputs. All instances in a session share the baked character asset. `checkRestMeshCrc` defaults to true; EMA weights and automatic inference backend selection are enabled by default.
+This setup fragment assumes a function returning `Status` and engine-owned inputs. All instances in a session share the baked character asset. `checkRestMeshCrc` defaults to true; EMA weights and automatic inference backend selection are enabled by default. Skin weights must be finite and sum to one within 0.001, otherwise creation returns `InvalidArgument`: call `cynsd::normalizeSkinWeights` first when they are 8-bit or were cut down to four influences.
 
 ## Record a frame {#frame}
 
@@ -55,13 +55,29 @@ layout.tangentOffset = 24;
 
 This interleaved layout writes FP32 position `float3`, normal `float3` and tangent `float4`. Tangents require rest tangents. Use `kNoAttribute` to skip an attribute. The default layout writes positions with a 12-byte stride. Instances sharing a `VkBuffer` are grouped into one dispatch. `VertexLayout` has one stride for the selected attributes; use a compatible output layout rather than assuming independent strides for separate planes.
 
+## Previous positions for motion vectors {#previous}
+
+Temporal anti-aliasing and motion blur need the position of every vertex in the previous frame. Create the session with `previousPositions = true`, give a `previousStride` to the layout and a destination to each instance:
+
+~~~cpp
+layout.previousStride = 16; // float4 buffer, w is left alone; 12 = packed float3
+instanceOutputs[i].previousPositions = previousSlices[i];
+// every frame, after beginFrame(slot), for each instance that moved:
+auto st = session.setInstancePreviousPose(i, previousRotations[i], previousPalette[i]);
+if (!st.ok()) return st;
+~~~
+
+The host supplies the previous pose because only the host knows which character an instance index was one frame earlier. Give it again every frame; without it the previous position equals the current one, which means no motion. Use the palette of the previous frame, including its world placement if your palettes contain it. The destination can be a separate buffer or a free range of the same vertex buffer, as long as no byte is written twice.
+
+The option doubles the per-instance data and the MLP batch. PCA mode reads its basis once for both poses; residual mode evaluates its network twice per vertex. `cynsd-bench --previous` measures the difference on your GPU. On the CPU, evaluate the previous pose with a `DeformOutput` that holds positions only.
+
 ## Separate passes and shaders {#advanced}
 
 - `setInstanceFeatures` accepts precomputed pose features instead of rotations.
 - `recordInfer` writes the Mode 1 coefficient buffer. It is a no-op in residual mode.
-- `recordDeformPass` consumes those coefficients or a valid `coefficientsOverride` buffer laid out as `[instance][K]` FP32.
+- `recordDeformPass` consumes those coefficients or a valid `coefficientsOverride` buffer laid out as `[instance][K]` FP32. With `previousPositions` it is `[instance][2][K]`, current then previous, as in `coefficientBuffer()`.
 - `coefficientBuffer()`, `inferBackend()` and `memoryStats()` expose coefficients, selected backend and device-memory costs.
-- With `CYNSD_EMBED_SPIRV=OFF`, provide an `IShaderBinarySource` through `shaderSource`; `SpirvLibrary` can supply external binaries.
+- With `CYNSD_EMBED_SPIRV=OFF`, provide an `IShaderBinarySource` through `shaderSource`; `SpirvLibrary` can supply external binaries. Update them together with the C++ library; `previousPositions` needs `cynsd_deform_previous` or `cynsd_residual_previous`.
 - Engines applying corrections in their own pass can `import cynsd;` from `shaders/public/cynsd.slang`. The module provides basis decoding, LBS/DQS and frame updates; it does not replace the engine's inference and buffer setup.
 
 The session is not thread-safe. With `maxFramesInFlight = 0` it has one slot; the host waits before reusing it. See [runtime troubleshooting](doc:troubleshooting#frames) for flicker or validation errors.

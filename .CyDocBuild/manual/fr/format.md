@@ -5,7 +5,7 @@ description: Référence de l’organisation, des CRC et de la sémantique du fo
 section: Manuel CyNSD
 order: 70
 parent: architecture
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 
@@ -51,7 +51,7 @@ Le CRC32 est IEEE 802.3 (`cynnl::crc32`, polynôme 0xEDB88320, valeur initiale e
 | 24 | u32 | crc32 du contenu |
 | 28 | u32 | reserved (0) |
 
-Le lecteur refuse les tags inconnus ou dupliqués, les sections qui se chevauchent ou sortent du fichier et tout CRC différent (`StatusCode::ChecksumMismatch`). Les erreurs structurelles renvoient `StatusCode::InvalidFormat`.
+Le lecteur refuse les tags inconnus ou dupliqués, les sections qui se chevauchent ou sortent du fichier et tout CRC différent (`StatusCode::ChecksumMismatch`). Les erreurs structurelles renvoient `StatusCode::InvalidFormat`. Les translations et rotations d’os (unitaires), les valeurs MSCL et BASE doivent être finies.
 
 ### Sections {#sections}
 
@@ -71,8 +71,8 @@ Le lecteur refuse les tags inconnus ou dupliqués, les sections qui se chevauche
 |---:|---|---|
 | 0 | u32 | deformerMode (0 = NeuralPca, 1 = PerVertexResidual) |
 | 4 | u32 | skinningMethod (0 = linéaire, 1 = quaternion dual) |
-| 8 | u32 | vertexCount |
-| 12 | u32 | activeVertexCount (slots ; égal à vertexCount en stockage dense) |
+| 8 | u32 | vertexCount (1 à 16 777 216) |
+| 12 | u32 | activeVertexCount (slots ; au plus vertexCount, égal en stockage dense) |
 | 16 | u32 | modeCount K (mode 1), sinon 0 |
 | 20 | u32 | boneCount |
 | 24 | u32 | activeBoneCount (≤ 10) |
@@ -153,7 +153,7 @@ Ici, `pose features` désigne les caractéristiques de pose.
 
 ### Skinning {#skinning}
 
-`M` est le mélange des quatre influences : somme pondérée des matrices 3×4 en LBS ; somme pondérée et normalisée des quaternions duaux unitaires alignés sur le même hémisphère en DQS, avec l’influence 0 comme pivot.
+`M` est le mélange des quatre influences : somme pondérée des matrices 3×4 en LBS ; somme pondérée et normalisée des quaternions duaux unitaires alignés sur le même hémisphère en DQS, avec l’influence de plus fort poids comme pivot (la première en cas d’égalité).
 
 ~~~text
 p' = M (p_rest + dp)

@@ -5,7 +5,7 @@ description: Load an asset and evaluate corrections with caller-owned output str
 section: CyNSD manual
 order: 30
 parent: overview
-revision: 1
+revision: 2
 ---
 
 
@@ -32,7 +32,7 @@ return session.value().evaluate(mesh.view(), localRotations, skinningPalette,
 
 - Use unit quaternions `(x, y, z, w)` relative to each bone's parent, in skeleton order.
 - Skinning matrices are `global(bone) * inverse(bind(bone))`, row-major affine 3×4.
-- `MeshView` exposes rest positions/normals, optional tangents and four bone indices/weights per vertex. Weights sum to one; unused influences have zero weight.
+- `MeshView` exposes rest positions/normals, optional tangents and four bone indices/weights per vertex. Weights are finite and sum to one within 0.001; unused influences have zero weight. Other weights are refused with `InvalidArgument` and the vertex number. `normalizeSkinWeights` in `cynsd/core/skinning.hpp` prepares 8-bit weights or weights cut down to four influences.
 - Preserve the baked rest mesh, vertex order, skeleton and skinning method. The CPU path uses the data supplied by the caller; validate it before evaluation.
 - Positions remain in mesh units. `metersPerUnit` affects metrics, not geometry conversion.
 
@@ -49,7 +49,7 @@ return session.value().evaluate(mesh.view(), localRotations, skinningPalette,
 | `evaluate(mesh, rotations, skin, out)` | Build features and deform one character |
 | `decodedBasis()` | Read the decoded FP16 basis with scales applied |
 
-`CpuSessionOptions` defaults to EMA weights, FP32 inference and a maximum batch of 16 characters for `inferNetwork`. FP16-emulated inference can be selected through `precision`. Inspect every `Status` or `Result<T>`; read `status().message` on failure. No exceptions cross the public API.
+`CpuSessionOptions` defaults to EMA weights, FP32 inference and a maximum batch of 16 characters for `inferNetwork`. FP16-emulated inference can be selected through `precision`. Inspect every `Status` or `Result<T>`; read `status().message` on failure. No exceptions cross the public API: running out of memory while loading, saving, baking or creating a session is the status `OutOfRange`.
 
 ## Choosing CPU or GPU {#choice}
 

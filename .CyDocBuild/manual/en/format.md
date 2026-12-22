@@ -5,7 +5,7 @@ description: Reference for version 1 layout, checksums and deformation semantics
 section: CyNSD manual
 order: 70
 parent: architecture
-revision: 1
+revision: 2
 ---
 
 A `.cynsd` file holds one baked deformer: the skeleton it was baked for, the active bones that drive
@@ -54,7 +54,7 @@ CRC32 is IEEE 802.3 (`cynnl::crc32`, polynomial 0xEDB88320, initial value and fi
 | 28 | u32 | reserved (0) |
 
 A reader rejects unknown tags, duplicate tags, sections that overlap or leave the file, and any CRC
-mismatch (`StatusCode::ChecksumMismatch`); structural errors return `StatusCode::InvalidFormat`.
+mismatch (`StatusCode::ChecksumMismatch`); structural errors return `StatusCode::InvalidFormat`. Bone translations and rotations (unit), MSCL values and BASE values must be finite.
 
 ### Sections {#sections}
 
@@ -74,8 +74,8 @@ mismatch (`StatusCode::ChecksumMismatch`); structural errors return `StatusCode:
 |---:|---|---|
 | 0 | u32 | deformerMode (0 = NeuralPca, 1 = PerVertexResidual) |
 | 4 | u32 | skinningMethod (0 = linear blend, 1 = dual quaternion) |
-| 8 | u32 | vertexCount |
-| 12 | u32 | activeVertexCount (slots; equals vertexCount when dense) |
+| 8 | u32 | vertexCount (1 to 16,777,216) |
+| 12 | u32 | activeVertexCount (slots; at most vertexCount, equal to it when dense) |
 | 16 | u32 | modeCount K (Mode 1), 0 otherwise |
 | 20 | u32 | boneCount |
 | 24 | u32 | activeBoneCount (<= 10) |
@@ -157,7 +157,8 @@ output = (dp / residualPosScale, dn / residualNrmScale)
 ### Skinning {#skinning}
 
 With `M` the blend of the vertex's four influences (LBS: weighted sum of the 3x4 skinning matrices;
-DQS: hemisphere-aligned weighted sum of unit dual quaternions, normalised; the pivot is influence 0):
+DQS: hemisphere-aligned weighted sum of unit dual quaternions, normalised; the pivot is the
+influence of largest weight, the first one of equals):
 
 ```
 p' = M (p_rest + dp)

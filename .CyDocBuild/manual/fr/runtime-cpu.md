@@ -5,7 +5,7 @@ description: Charger un asset et évaluer les corrections dans les sorties fourn
 section: Manuel CyNSD
 order: 30
 parent: overview
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 
@@ -32,7 +32,7 @@ return session.value().evaluate(mesh.view(), localRotations, skinningPalette,
 
 - Utiliser des quaternions unitaires `(x, y, z, w)` relatifs au parent de chaque os, dans l’ordre du squelette.
 - Les matrices de skinning sont `global(bone) * inverse(bind(bone))`, affines 3×4 en ordre ligne.
-- `MeshView` expose les positions/normales au repos, les tangentes optionnelles et quatre indices/poids d’os par sommet. La somme des poids vaut un ; les influences inutilisées ont un poids nul.
+- `MeshView` expose les positions/normales au repos, les tangentes optionnelles et quatre indices/poids d’os par sommet. Les poids sont finis et leur somme vaut un à 0,001 près ; les influences inutilisées ont un poids nul. D’autres poids sont refusés avec `InvalidArgument` et le numéro du sommet. `normalizeSkinWeights`, dans `cynsd/core/skinning.hpp`, prépare des poids sur 8 bits ou réduits à quatre influences.
 - Conserver le maillage au repos, l’ordre des sommets, le squelette et le skinning du bake. Le chemin CPU utilise les données du demandeur ; les valider avant l’évaluation.
 - Les positions restent dans l’unité du maillage. `metersPerUnit` concerne les métriques et ne convertit pas la géométrie.
 
@@ -49,7 +49,7 @@ return session.value().evaluate(mesh.view(), localRotations, skinningPalette,
 | `evaluate(mesh, rotations, skin, out)` | Construire les caractéristiques puis déformer un personnage |
 | `decodedBasis()` | Lire la base FP16 décodée, facteurs appliqués |
 
-`CpuSessionOptions` utilise par défaut les poids EMA, l’inférence FP32 et un lot maximal de 16 personnages pour `inferNetwork`. L’inférence émulant FP16 se sélectionne avec `precision`. Vérifier chaque `Status` ou `Result<T>` ; lire `status().message` en cas d’échec. Aucune exception ne traverse l’API publique.
+`CpuSessionOptions` utilise par défaut les poids EMA, l’inférence FP32 et un lot maximal de 16 personnages pour `inferNetwork`. L’inférence émulant FP16 se sélectionne avec `precision`. Vérifier chaque `Status` ou `Result<T>` ; lire `status().message` en cas d’échec. Aucune exception ne traverse l’API publique : manquer de mémoire pendant un chargement, une sauvegarde, un bake ou la création d’une session donne le statut `OutOfRange`.
 
 ## Choisir CPU ou GPU {#choice}
 

@@ -5,7 +5,7 @@ description: Embed CyNSD or consume an installed CMake package.
 section: CyNSD manual
 order: 50
 parent: overview
-revision: 1
+revision: 2
 ---
 
 
@@ -24,7 +24,7 @@ Place the two checkouts at those project-owned paths. Set Vulkan ON and link `cy
 
 ## Installed package {#installed}
 
-Use an installed CyNNL 0.4-compatible package and enable both `CYNSD_USE_INSTALLED_CYNNL` and `CYNSD_INSTALL`:
+Use an installed CyNNL package, 0.4.2 or later, and enable both `CYNSD_USE_INSTALLED_CYNNL` and `CYNSD_INSTALL`:
 
 ~~~sh
 cmake -S . -B build/install -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNSD_ENABLE_VULKAN=OFF -DCYNSD_USE_INSTALLED_CYNNL=ON -DCYNSD_INSTALL=ON -DCYNSD_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=out/cynsd
