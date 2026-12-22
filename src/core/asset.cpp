@@ -3,13 +3,12 @@
 
 #include "cynsd/core/asset.hpp"
 
+#include "cynnl/core/file_io.hpp"
 #include "cynnl/core/serializer.hpp"
 
 #include <bit>
 #include <cmath>
 #include <cstring>
-#include <fstream>
-#include <map>
 #include <string>
 
 namespace cynsd {
@@ -494,50 +493,15 @@ Status saveAsset(const NsdAsset& asset, const std::filesystem::path& path) {
     if (!bytes.ok()) {
         return bytes.status();
     }
-    std::filesystem::path tmp = path;
-    tmp += ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) {
-            return Status::error(StatusCode::IoError, "saveAsset: cannot open " + tmp.string());
-        }
-        f.write(reinterpret_cast<const char*>(bytes.value().data()), static_cast<std::streamsize>(bytes.value().size()));
-        f.close();
-        if (!f) {
-            return Status::error(StatusCode::IoError, "saveAsset: write failed for " + tmp.string());
-        }
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        std::filesystem::remove(path, ec);
-        std::filesystem::rename(tmp, path, ec);
-        if (ec) {
-            return Status::error(StatusCode::IoError, "saveAsset: rename failed: " + ec.message());
-        }
-    }
-    return Status::success();
+    return cynnl::writeFileAtomically(path, bytes.value());
 }
 
 Result<NsdAsset> loadAsset(const std::filesystem::path& path) {
-    std::error_code ec;
-    const auto size = std::filesystem::file_size(path, ec);
-    if (ec) {
-        return Status::error(StatusCode::IoError, "loadAsset: cannot stat " + path.string());
+    auto bytes = cynnl::readWholeFile(path, kCynsdMaxFileSize);
+    if (!bytes.ok()) {
+        return bytes.status();
     }
-    if (size > kCynsdMaxFileSize) {
-        return Status::error(StatusCode::OutOfRange, "loadAsset: file larger than 4 GiB");
-    }
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    std::ifstream f(path, std::ios::binary);
-    if (!f) {
-        return Status::error(StatusCode::IoError, "loadAsset: cannot open " + path.string());
-    }
-    f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    if (!f) {
-        return Status::error(StatusCode::IoError, "loadAsset: read failed for " + path.string());
-    }
-    return deserializeAsset(bytes);
+    return deserializeAsset(bytes.value());
 }
 
 } // namespace cynsd

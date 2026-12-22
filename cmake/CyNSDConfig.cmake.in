@@ -1,7 +1,7 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(CyNNL 0.4 CONFIG REQUIRED)
+find_dependency(CyNNL 0.4.2 CONFIG REQUIRED)
 
 set(CYNSD_PUBLIC_SLANG_DIR "@PACKAGE_CYNSD_INSTALL_SLANGDIR@")
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "cynsd/vk/shader_source.hpp"
+#include "cynnl/core/file_io.hpp"
 #include "cynnl/vk/shader_source.hpp"
 
 #if CYNSD_EMBEDDED_SPIRV
@@ -100,14 +101,14 @@ Result<uint32_t> SpirvLibrary::loadDirectory(const std::filesystem::path& direct
         if (!std::filesystem::exists(filePath, ec)) {
             if (requireAll) {
                 return Status::error(StatusCode::IoError,
-                                     std::string("SpirvLibrary::loadDirectory: missing ") + filePath.string());
+                                     std::string("SpirvLibrary::loadDirectory: missing ") + cynnl::pathToUtf8(filePath));
             }
             continue;
         }
         std::ifstream ifs(filePath, std::ios::binary | std::ios::ate);
         if (!ifs) {
             return Status::error(StatusCode::IoError,
-                                 std::string("SpirvLibrary::loadDirectory: cannot open ") + filePath.string());
+                                 std::string("SpirvLibrary::loadDirectory: cannot open ") + cynnl::pathToUtf8(filePath));
         }
         const auto size = static_cast<size_t>(ifs.tellg());
         if (size == 0u || (size % 4u) != 0u) {

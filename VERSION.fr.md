@@ -25,6 +25,7 @@ Distribution des sources du Cy Neural Skinning Deformer. La version de la biblio
 Corrections de l’audit du 22 décembre 2026, pas encore publiées sous un nouveau numéro de version.
 
 - **B1, un os sans poids ne retourne plus un sommet (DQS).** Les signes des quaternions duaux étaient alignés sur la première influence, même quand son poids valait 0. Avec un os inutilisé tourné de 175° en tête de liste, un sommet partait de l’autre côté du personnage. C’est maintenant l’influence de plus fort poids qui décide, sur CPU, dans les shaders et dans le module Slang. Un sommet dont la première influence est la plus lourde garde exactement son résultat : rien ne change pour un maillage aux poids triés. Un asset DQS préparé sur un maillage aux poids non triés mérite un nouveau bake : ses corrections ont pu apprendre le mauvais mélange.
+- **B2, une sauvegarde ratée ne supprime plus l’ancien fichier.** `saveAsset` supprimait la destination quand le renommage échouait, puis réessayait ; si un programme tenait le fichier temporaire, l’ancien `.cynsd` était perdu. La destination est maintenant remplacée en une seule étape, et aucun fichier temporaire ne reste. Plusieurs threads ou programmes peuvent enregistrer au même endroit, et un nom hors de la page de codes du système ne lève plus d’exception. `writeObj` enregistre de la même façon. **CyNNL 0.4.2 ou plus récent est nécessaire** (0.4.0 avant) : la sauvegarde est celle qu’il partage.
 
 ## Problèmes et références
 

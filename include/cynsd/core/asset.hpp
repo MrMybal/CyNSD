@@ -106,7 +106,8 @@ void unpackBasisEntry(const uint32_t in[3], Vec3& dp, Vec3& dn) noexcept;
 
 [[nodiscard]] Result<std::vector<uint8_t>> serializeAsset(const NsdAsset& asset);
 [[nodiscard]] Result<NsdAsset> deserializeAsset(std::span<const uint8_t> bytes);
-// Atomic save (writes <path>.tmp then renames).
+// Atomic save (cynnl::writeFileAtomically): on failure (IoError) the previous file is still there and no
+// temporary file is left. Several threads or programs may save to one path.
 [[nodiscard]] Status saveAsset(const NsdAsset& asset, const std::filesystem::path& path);
 [[nodiscard]] Result<NsdAsset> loadAsset(const std::filesystem::path& path);
 

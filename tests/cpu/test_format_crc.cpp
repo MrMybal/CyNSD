@@ -4,12 +4,15 @@
 #include "test_helpers.hpp"
 
 #include "cynsd/core/asset.hpp"
+#include "cynsd/core/mesh_utils.hpp"
 
 #include "cynnl/core/network.hpp"
 #include "cynnl/core/serializer.hpp"
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <vector>
 
 using namespace cynsd;
@@ -170,4 +173,69 @@ TEST_CASE("format: save / load file and structural validation") {
     broken = a;
     broken.modeScales[0] = std::nanf("");
     CHECK(!broken.validate().ok());
+}
+
+TEST_CASE("format: a save that fails keeps the previous file (B2)") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "cynsd_test_failed_save";
+    fs::remove_all(dir);
+    REQUIRE(fs::create_directories(dir));
+    const auto files = [&] { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
+    const NsdAsset before = makeSmallAsset(DeformerMode::NeuralPca, false);
+    const NsdAsset after = makeSmallAsset(DeformerMode::NeuralPca, true);
+    const std::vector<Vec3> points(3);
+    const std::vector<uint32_t> triangle{0u, 1u, 2u};
+
+    SUBCASE("another program holds the temporary file of an earlier version") {
+        const fs::path target = dir / "asset.cynsd";
+        const fs::path tmp = dir / "asset.cynsd.tmp";
+        REQUIRE(saveAsset(before, target).ok());
+        std::ofstream(tmp, std::ios::binary) << "x";
+        {
+            // Windows refuses to rename a file that is open: the rename failed, the target was
+            // deleted, then the second rename failed too.
+            std::ifstream holder(tmp, std::ios::binary);
+            REQUIRE(holder.good());
+            CHECK(saveAsset(after, target).ok());
+            auto back = loadAsset(target);
+            REQUIRE_MESSAGE(back.ok(), back.status().message);
+            CHECK(back.value().isSparse());
+        }
+        CHECK(files() == 2);
+    }
+    SUBCASE("a directory has the name of the target") {
+        const fs::path target = dir / "taken";
+        REQUIRE(fs::create_directory(target));
+        CHECK(saveAsset(before, target).code == StatusCode::IoError);
+        CHECK(fs::is_directory(target));
+        CHECK(writeObj(target, points, {}, triangle).code == StatusCode::IoError);
+        CHECK(fs::is_directory(target));
+        CHECK(files() == 1);
+    }
+    SUBCASE("another program reads the target (Windows refuses to replace it, POSIX accepts)") {
+        const fs::path target = dir / "open.cynsd";
+        REQUIRE(saveAsset(before, target).ok());
+        bool saved = false;
+        {
+            std::ifstream reader(target, std::ios::binary);
+            REQUIRE(reader.good());
+            saved = saveAsset(after, target).ok();
+        }
+        auto back = loadAsset(target);
+        REQUIRE_MESSAGE(back.ok(), back.status().message);
+        CHECK(back.value().isSparse() == saved);
+        CHECK(files() == 1); // no temporary file is left
+        REQUIRE(saveAsset(after, target).ok());
+        CHECK(loadAsset(target).value().isSparse());
+    }
+    SUBCASE("a name outside the system code page") {
+        const fs::path target = dir / fs::path(u8"\u624b\u8155.cynsd");
+        REQUIRE(saveAsset(before, target).ok());
+        CHECK(loadAsset(target).ok());
+        CHECK(writeObj(dir / fs::path(u8"\u624b\u8155.obj"), points, {}, triangle).ok());
+        CHECK(loadAsset(dir / fs::path(u8"\u624b.cynsd")).status().code == StatusCode::IoError);
+        CHECK(saveAsset(before, dir / fs::path(u8"\u624b") / "x.cynsd").code == StatusCode::IoError);
+        CHECK(writeObj(dir / fs::path(u8"\u624b") / "x.obj", points, {}, triangle).code == StatusCode::IoError);
+    }
+    fs::remove_all(dir);
 }

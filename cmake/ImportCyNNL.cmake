@@ -1,33 +1,33 @@
 # Copyright (c) 2026 CyNSD Contributors
 # SPDX-License-Identifier: MIT
 #
-# Imports CyNNL >= 0.4.0 (cynnl::core, cynnl::vk, cynnl::vk_headless, cynnl_add_slang_shader()).
+# Imports CyNNL >= 0.4.2 (cynnl::core, cynnl::vk, cynnl::vk_headless, cynnl_add_slang_shader()).
 #
 #   - Default: add_subdirectory(${CYNNL_DIR}) (sibling checkout ../CyNNL, never modified).
-#   - CYNSD_USE_INSTALLED_CYNNL=ON: find_package(CyNNL 0.4 CONFIG REQUIRED).
+#   - CYNSD_USE_INSTALLED_CYNNL=ON: find_package(CyNNL 0.4.2 CONFIG REQUIRED).
 
 option(CYNSD_USE_INSTALLED_CYNNL
-    "Use an installed CyNNL 0.4 package (find_package) instead of add_subdirectory" OFF)
+    "Use an installed CyNNL 0.4.2 package (find_package) instead of add_subdirectory" OFF)
 set(CYNNL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../CyNNL" CACHE PATH
-    "Path to the CyNNL 0.4.0 source tree (add_subdirectory mode)")
+    "Path to the CyNNL source tree, 0.4.2 or later (add_subdirectory mode)")
 
 if(CYNSD_USE_INSTALLED_CYNNL)
-    find_package(CyNNL 0.4 CONFIG REQUIRED)
+    find_package(CyNNL 0.4.2 CONFIG REQUIRED)
     message(STATUS "CyNSD: using installed CyNNL ${CyNNL_VERSION}")
 else()
     get_filename_component(CYNNL_DIR_ABS "${CYNNL_DIR}" ABSOLUTE)
     if(NOT EXISTS "${CYNNL_DIR_ABS}/CMakeLists.txt")
         message(FATAL_ERROR
-            "CyNSD: CyNNL 0.4.0 not found at '${CYNNL_DIR_ABS}'. "
+            "CyNSD: CyNNL 0.4.2 not found at '${CYNNL_DIR_ABS}'. "
             "Pass -DCYNNL_DIR=/path/to/CyNNL or -DCYNSD_USE_INSTALLED_CYNNL=ON.")
     endif()
 
     file(STRINGS "${CYNNL_DIR_ABS}/CMakeLists.txt" _cynnl_version_line
          REGEX "^[ \t]*VERSION[ \t]+[0-9]+\\.[0-9]+")
     string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" _cynnl_version "${_cynnl_version_line}")
-    if(_cynnl_version VERSION_LESS 0.4.0)
+    if(_cynnl_version VERSION_LESS 0.4.2)
         message(FATAL_ERROR
-            "CyNSD: CyNNL >= 0.4.0 is required (found '${_cynnl_version}' in ${CYNNL_DIR_ABS}).")
+            "CyNSD: CyNNL >= 0.4.2 is required (found '${_cynnl_version}' in ${CYNNL_DIR_ABS}).")
     endif()
     message(STATUS "CyNSD: using CyNNL ${_cynnl_version} from ${CYNNL_DIR_ABS}")
 

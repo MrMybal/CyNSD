@@ -5,10 +5,10 @@
 
 #include "cynsd/core/math.hpp"
 
+#include "cynnl/core/file_io.hpp"
 #include "cynnl/core/thread_pool.hpp"
 
 #include <cstdio>
-#include <fstream>
 #include <string>
 
 namespace cynsd {
@@ -71,24 +71,19 @@ ErrorStats positionError(std::span<const Vec3> a, std::span<const Vec3> b) {
 
 Status writeObj(const std::filesystem::path& path, std::span<const Vec3> positions, std::span<const Vec3> normals,
                 std::span<const uint32_t> indices, std::string_view comment) {
-    std::ofstream f(path, std::ios::trunc);
-    if (!f) {
-        return Status::error(StatusCode::IoError, "writeObj: cannot open " + path.string());
-    }
-    f << "# CyNSD export\n";
+    std::string text = "# CyNSD export\n";
     if (!comment.empty()) {
-        f << "# " << comment << "\n";
+        text.append("# ").append(comment).append("\n");
     }
-    char line[128];
+    char line[256]; // three floats in %f: 48 characters each at most
+    const auto put = [&](int length) { text.append(line, static_cast<size_t>(length)); };
     for (const Vec3& p : positions) {
-        std::snprintf(line, sizeof(line), "v %.6f %.6f %.6f\n", p.x, p.y, p.z);
-        f << line;
+        put(std::snprintf(line, sizeof(line), "v %.6f %.6f %.6f\n", p.x, p.y, p.z));
     }
     const bool hasNormals = normals.size() == positions.size();
     if (hasNormals) {
         for (const Vec3& n : normals) {
-            std::snprintf(line, sizeof(line), "vn %.5f %.5f %.5f\n", n.x, n.y, n.z);
-            f << line;
+            put(std::snprintf(line, sizeof(line), "vn %.5f %.5f %.5f\n", n.x, n.y, n.z));
         }
     }
     for (size_t t = 0; t + 2 < indices.size(); t += 3) {
@@ -96,17 +91,13 @@ Status writeObj(const std::filesystem::path& path, std::span<const Vec3> positio
         const uint32_t b = indices[t + 1] + 1u;
         const uint32_t c = indices[t + 2] + 1u;
         if (hasNormals) {
-            std::snprintf(line, sizeof(line), "f %u//%u %u//%u %u//%u\n", a, a, b, b, c, c);
+            put(std::snprintf(line, sizeof(line), "f %u//%u %u//%u %u//%u\n", a, a, b, b, c, c));
         } else {
-            std::snprintf(line, sizeof(line), "f %u %u %u\n", a, b, c);
+            put(std::snprintf(line, sizeof(line), "f %u %u %u\n", a, b, c));
         }
-        f << line;
     }
-    f.close();
-    if (!f) {
-        return Status::error(StatusCode::IoError, "writeObj: write failed for " + path.string());
-    }
-    return Status::success();
+    return cynnl::writeFileAtomically(
+        path, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
 }
 
 } // namespace cynsd

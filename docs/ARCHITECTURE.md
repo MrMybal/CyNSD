@@ -4,7 +4,7 @@ CyNSD (Cy Neural Skinning Deformer) adds the muscle, volume and wrinkle detail t
 dual-quaternion skinning cannot produce, with a small neural network per character type evaluated in
 real time on the GPU. It is a clean-room MIT implementation of the "neural PCA corrective" family of
 deformers (the idea behind learned corrective shapes and ML deformers), written in C++20, Slang and
-Vulkan 1.3/1.4 on top of CyNNL 0.4 only.
+Vulkan 1.3/1.4 on top of CyNNL 0.4.2 or later only.
 
 ## Targets
 

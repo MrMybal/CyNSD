@@ -10,6 +10,6 @@ No optional CyDoc media module or Three.js runtime is included. marked, PrismJS,
 
 ## Source-build dependencies
 
-CyNNL 0.4.0 is a separate required checkout/package under MIT. doctest 2.4.11 is used for tests under MIT. Optional GPU builds use volk (MIT), Vulkan headers (per-file Apache-2.0 OR MIT, with the repository's stated exceptions), and Slang (Apache-2.0 with LLVM exception and its bundled-component notices). Preserve the complete notices from the exact dependency distributions when redistributing them. Vulkan implementations and SDK tools are supplied separately and retain their vendor terms.
+CyNNL 0.4.2 is a separate required checkout/package under MIT. doctest 2.4.11 is used for tests under MIT. Optional GPU builds use volk (MIT), Vulkan headers (per-file Apache-2.0 OR MIT, with the repository's stated exceptions), and Slang (Apache-2.0 with LLVM exception and its bundled-component notices). Preserve the complete notices from the exact dependency distributions when redistributing them. Vulkan implementations and SDK tools are supplied separately and retain their vendor terms.
 
 This repository does not vendor those dependency sources or publish compiled library/CLI packages. A binary distributor must carry the notices for the components actually included in its package.

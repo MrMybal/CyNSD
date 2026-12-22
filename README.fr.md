@@ -20,7 +20,7 @@
 
 <h1 align="center">CyNSD — Cy Neural Skinning Deformer</h1>
 
-Corrections temps réel des muscles, du volume et des plis pour les développeurs de moteurs et d’outils d’animation. Apprendre hors ligne depuis des maillages de référence non linéaires, puis évaluer sur CPU ou avec C++20, Slang et Vulkan 1.3/1.4 à travers CyNNL 0.4.0.
+Corrections temps réel des muscles, du volume et des plis pour les développeurs de moteurs et d’outils d’animation. Apprendre hors ligne depuis des maillages de référence non linéaires, puis évaluer sur CPU ou avec C++20, Slang et Vulkan 1.3/1.4 à travers CyNNL 0.4.2.
 
 > **Distribution des sources · 0.1.0**
 >
@@ -61,7 +61,7 @@ Cloner les sources, compiler un preset ci-dessous, puis ouvrir `Documentation/Do
 
 - Compilateur C++20 : MSVC 2022, Clang 17+ ou GCC 13+ ; Ninja.
 - **CMake 3.25+ pour les presets fournis** (schéma 6) ; 3.23+ pour une configuration directe.
-- [CyNNL 0.4.0](https://github.com/MrMybal/CyNNL) dans `../CyNNL`, ailleurs avec `CYNNL_DIR`, ou installé avec `CYNSD_USE_INSTALLED_CYNNL=ON`.
+- [CyNNL 0.4.2](https://github.com/MrMybal/CyNNL) dans `../CyNNL`, ailleurs avec `CYNNL_DIR`, ou installé avec `CYNSD_USE_INSTALLED_CYNNL=ON`.
 - Pour Vulkan : en-têtes de développement et loader/pilote Vulkan 1.3 ; CyNNL trouve ou télécharge `slangc`.
 - Pour les tests : doctest, repris de `third_party` dans CyNNL ou fourni par paquet/`CYNSD_DOCTEST_DIR`.
 
@@ -125,7 +125,7 @@ CyNSD utilise la [licence MIT](LICENSE). L’implémentation est indépendante ;
 
 | Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
-| [CyNNL 0.4.0](https://github.com/MrMybal/CyNNL) | [MIT](https://github.com/MrMybal/CyNNL/blob/main/LICENSE) | Cœur obligatoire ; inférence/apprentissage Vulkan optionnels |
+| [CyNNL 0.4.2](https://github.com/MrMybal/CyNNL) | [MIT](https://github.com/MrMybal/CyNNL/blob/main/LICENSE) | Cœur obligatoire ; inférence/apprentissage Vulkan optionnels |
 | [volk](https://github.com/zeux/volk) | [MIT](https://github.com/zeux/volk/blob/master/LICENSE.md) | Chargement des fonctions Vulkan via CyNNL ; builds GPU |
 | [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers) | [Apache-2.0 OR MIT, conditions par fichier](https://github.com/KhronosGroup/Vulkan-Headers/blob/main/LICENSE.md) | Compilation GPU ; conserver les notices de chaque fichier |
 | [Slang](https://github.com/shader-slang/slang) | [Apache-2.0 avec exception LLVM et notices des composants](https://github.com/shader-slang/slang/blob/master/LICENSE) | Compilateur shaders GPU optionnel, trouvé/téléchargé par CyNNL |
