@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <new>
 #include <numeric>
 
 namespace cynsd {
@@ -225,7 +226,7 @@ void symmetricEigen(std::vector<double> a, uint32_t n, std::vector<double>& eige
 }
 
 Result<PcaResult> randomizedPca(std::span<const float> data, uint32_t samples, uint32_t dim,
-                                const PcaSettings& settings) {
+                                const PcaSettings& settings) try {
     if (samples < 2u || dim == 0u || data.size() != size_t(samples) * dim) {
         return Status::error(StatusCode::InvalidArgument, "randomizedPca: data must be samples x dim (samples >= 2)");
     }
@@ -371,10 +372,12 @@ Result<PcaResult> randomizedPca(std::span<const float> data, uint32_t samples, u
         }
     }
     return r;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "randomizedPca: out of memory");
 }
 
 Status fitFieldToScores(std::span<const float> field, uint32_t samples, uint32_t fieldDim, const PcaResult& pca,
-                        std::vector<float>& fieldMean, std::vector<float>& fieldBasis) {
+                        std::vector<float>& fieldMean, std::vector<float>& fieldBasis) try {
     const uint32_t k = pca.modeCount;
     if (field.size() != size_t(samples) * fieldDim || pca.sampleCount != samples || k == 0u) {
         return Status::error(StatusCode::InvalidArgument, "fitFieldToScores: size mismatch");
@@ -455,6 +458,8 @@ Status fitFieldToScores(std::span<const float> field, uint32_t samples, uint32_t
         }
     }, 1024u);
     return Status::success();
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "fitFieldToScores: out of memory");
 }
 
 } // namespace cynsd

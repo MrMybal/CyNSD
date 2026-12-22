@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <new>
 
 namespace cynsd::bake {
 
@@ -112,7 +113,7 @@ cynnl::NetworkConfig networkConfigFor(DeformerMode mode, BakePreset preset, uint
     return cfg;
 }
 
-Result<GroundTruthSet> makeArmGroundTruth(const ArmRig& rig, std::vector<Pose> poses) {
+Result<GroundTruthSet> makeArmGroundTruth(const ArmRig& rig, std::vector<Pose> poses) try {
     GroundTruthSet gt;
     const uint32_t v = rig.mesh.vertexCount();
     gt.positions.resize(size_t(poses.size()) * v);
@@ -126,9 +127,11 @@ Result<GroundTruthSet> makeArmGroundTruth(const ArmRig& rig, std::vector<Pose> p
     }
     gt.poses = std::move(poses);
     return gt;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "makeArmGroundTruth: out of memory");
 }
 
-Result<ValidationMetrics> validateAsset(const NsdAsset& asset, const RestMesh& mesh, const GroundTruthSet& truth) {
+Result<ValidationMetrics> validateAsset(const NsdAsset& asset, const RestMesh& mesh, const GroundTruthSet& truth) try {
     const uint32_t v = mesh.vertexCount();
     if (asset.vertexCount != v || truth.positions.size() != size_t(truth.poseCount()) * v) {
         return Status::error(StatusCode::InvalidArgument, "validateAsset: size mismatch");
@@ -165,9 +168,11 @@ Result<ValidationMetrics> validateAsset(const NsdAsset& asset, const RestMesh& m
     m.nsdMeanMm = nsdErr.mean() * toMm;
     m.nsdMaxMm = nsdErr.max * toMm;
     return m;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "validateAsset: out of memory");
 }
 
-Result<BakeResult> bakeDeformer(const BakeInput& in, const BakeSettings& settings) {
+Result<BakeResult> bakeDeformer(const BakeInput& in, const BakeSettings& settings) try {
     if (in.mesh == nullptr || in.skeleton == nullptr || in.train == nullptr) {
         return Status::error(StatusCode::InvalidArgument, "bakeDeformer: mesh, skeleton and train set are required");
     }
@@ -182,6 +187,9 @@ Result<BakeResult> bakeDeformer(const BakeInput& in, const BakeSettings& setting
     if (v == 0u || poses < 4u || train.positions.size() != size_t(poses) * v ||
         train.normals.size() != size_t(poses) * v) {
         return Status::error(StatusCode::InvalidArgument, "bakeDeformer: train set must hold >= 4 poses x vertexCount");
+    }
+    if (v > kMaxVertices) {
+        return Status::error(StatusCode::OutOfRange, "bakeDeformer: more than kMaxVertices vertices");
     }
     if (in.activeBones.empty() || in.activeBones.size() > kMaxActiveBones) {
         return Status::error(StatusCode::InvalidArgument, "bakeDeformer: 1..10 active bones required");
@@ -520,6 +528,8 @@ Result<BakeResult> bakeDeformer(const BakeInput& in, const BakeSettings& setting
         return st;
     }
     return result;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "bakeDeformer: out of memory");
 }
 
 } // namespace cynsd::bake

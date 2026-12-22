@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <new>
 #include <vector>
 
 namespace cynsd::vk {
@@ -55,7 +56,7 @@ Result<GpuBuffer> deviceBuffer(const cynnl::vk::VkContext& ctx, uint64_t bytes) 
 } // namespace
 
 Result<GpuTrainResult> trainNetworkGpu(const GpuTrainerContext& context, cynnl::CpuNetwork& network,
-                                       const GpuTrainRequest& req) {
+                                       const GpuTrainRequest& req) try {
     const cynnl::vk::VkContext& ctx = context.ctx;
     if (!ctx.valid() || context.queue == VK_NULL_HANDLE || context.commandPool == VK_NULL_HANDLE) {
         return Status::error(StatusCode::InvalidArgument, "trainNetworkGpu: invalid device context");
@@ -180,6 +181,8 @@ Result<GpuTrainResult> trainNetworkGpu(const GpuTrainerContext& context, cynnl::
     r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     r.poolRowsUsed = rows;
     return r;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "trainNetworkGpu: out of memory");
 }
 
 } // namespace cynsd::vk

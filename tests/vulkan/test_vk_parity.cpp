@@ -4,6 +4,7 @@
 // CPU / GPU parity of the deformation (cynsd_deform.slang, cynsd_residual.slang) and of the full
 // pipeline (CyNNL MLP batch on the GPU), single and multi-instance.
 
+#include "../allocation_limit.hpp"
 #include "vk_test_helpers.hpp"
 
 #include "cynsd/core/skinning.hpp"
@@ -491,4 +492,24 @@ TEST_CASE("vk session: positions of the previous frame, for motion vectors (A2)"
         layout.previousStride = 8u;
         CHECK(record(gs, both, layout).code == StatusCode::InvalidArgument);
     }
+}
+
+TEST_CASE("vk session: running out of memory is a Status, not an exception (B3)") {
+    CYNSD_REQUIRE_HOST();
+    auto sk = Skeleton::create({{"a", -1, Vec3{}, Quat{}}, {"b", 0, Vec3{10.0f, 0.0f, 0.0f}, Quat{}}});
+    REQUIRE(sk.ok());
+    RestMesh mesh;
+    mesh.positions.assign(300u, Vec3{10.0f, 0.0f, 0.0f});
+    mesh.normals.assign(300u, Vec3{0.0f, 0.0f, 1.0f});
+    for (uint32_t v = 0; v < 300u; ++v) {
+        mesh.skinIndices.insert(mesh.skinIndices.end(), {0u, 1u, 0u, 0u});
+        mesh.skinWeights.insert(mesh.skinWeights.end(), {0.5f, 0.5f, 0.0f, 0.0f});
+    }
+    const NsdAsset asset = plainAsset(sk.value(), mesh, SkinningMethod::Linear, {1u});
+    vk::VkNsdSessionCreateInfo info;
+    info.maxInstances = 64u;
+    info.previousPositions = true;
+    checkOutOfMemory("VkNsdSession::create", [&] {
+        return vk::VkNsdSession::create(h->ctx(), h->queue(), h->commandPool(), asset, mesh.view(), info).status();
+    });
 }

@@ -1,15 +1,18 @@
 // Copyright (c) 2026 CyNSD Contributors
 // SPDX-License-Identifier: MIT
 
+#include "../allocation_limit.hpp"
 #include "test_helpers.hpp"
 
 #include "cynsd/core/asset.hpp"
+#include "cynsd/core/cpu_session.hpp"
 #include "cynsd/core/mesh_utils.hpp"
 
 #include "cynnl/core/network.hpp"
 #include "cynnl/core/serializer.hpp"
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -86,6 +89,43 @@ void checkSame(const NsdAsset& a, const NsdAsset& b) {
     CHECK(a.skeleton.bones()[1].name == b.skeleton.bones()[1].name);
     CHECK(a.metrics.nsdMeanErrorMm == b.metrics.nsdMeanErrorMm);
     CHECK(a.residualPosScale == b.residualPosScale);
+}
+
+// Rewrites bytes of a section of a .cynsd image and every CRC32 that covers them: a file that is
+// wrong but not corrupted, as somebody would make it on purpose.
+void patchSection(std::vector<uint8_t>& file, const char* tag, size_t at, const void* data, size_t bytes) {
+    const auto crc = [&](size_t offset, size_t size) {
+        return cynnl::crc32(std::span<const uint8_t>(file).subspan(offset, size));
+    };
+    uint32_t sections = 0;
+    std::memcpy(&sections, &file[16], 4);
+    bool found = false;
+    for (uint32_t i = 0; i < sections; ++i) {
+        const size_t entry = 64u + size_t(i) * 32u;
+        if (std::memcmp(&file[entry], tag, 4) == 0) {
+            uint64_t offset = 0, size = 0;
+            std::memcpy(&offset, &file[entry + 8u], 8);
+            std::memcpy(&size, &file[entry + 16u], 8);
+            REQUIRE(at + bytes <= size);
+            std::memcpy(&file[size_t(offset) + at], data, bytes);
+            const uint32_t c = crc(size_t(offset), size_t(size));
+            std::memcpy(&file[entry + 24u], &c, 4);
+            found = true;
+        }
+    }
+    REQUIRE(found);
+    const uint32_t payload = crc(64u, file.size() - 64u);
+    std::memcpy(&file[32], &payload, 4);
+    const uint32_t header = crc(0u, 36u);
+    std::memcpy(&file[36], &header, 4);
+}
+
+std::vector<uint8_t> withVertexCounts(const NsdAsset& a, uint32_t vertexCount, uint32_t activeVertexCount) {
+    auto bytes = serializeAsset(a);
+    REQUIRE(bytes.ok());
+    const uint32_t counts[2] = {vertexCount, activeVertexCount};
+    patchSection(bytes.value(), "META", 8u, counts, sizeof(counts));
+    return bytes.value();
 }
 
 } // namespace
@@ -238,4 +278,74 @@ TEST_CASE("format: a save that fails keeps the previous file (B2)") {
         CHECK(writeObj(dir / fs::path(u8"\u624b") / "x.obj", points, {}, triangle).code == StatusCode::IoError);
     }
     fs::remove_all(dir);
+}
+
+TEST_CASE("format: a small file cannot ask for gigabytes (B3)") {
+    const NsdAsset dense = makeSmallAsset(DeformerMode::PerVertexResidual, false);
+    const NsdAsset sparse = makeSmallAsset(DeformerMode::PerVertexResidual, true);
+    const auto load = [](const std::vector<uint8_t>& file) {
+        const AllocationLimit limit(64u << 20);
+        return statusOf([&] {
+            auto asset = deserializeAsset(file);
+            return asset.ok() ? CpuNsdSession::create(asset.value()).status() : asset.status();
+        });
+    };
+    // The helper itself: the same counts give a file that loads.
+    CHECK(load(withVertexCounts(dense, dense.vertexCount, dense.activeVertexCount)).ok());
+    CHECK(load(withVertexCounts(sparse, sparse.vertexCount, sparse.activeVertexCount)).ok());
+
+    for (const uint32_t count : {0xFFFFFFFFu, 0x80000000u, 16777217u}) {
+        CAPTURE(count);
+        const auto file = withVertexCounts(dense, count, count);
+        CHECK(file.size() < 200000u);
+        const Status st = load(file);
+        CHECK_MESSAGE(st.code == StatusCode::OutOfRange, st.message);
+    }
+    for (const uint32_t active : {0xFFFFFFFFu, 0x80000000u, sparse.vertexCount + 1u}) {
+        CAPTURE(active);
+        const Status st = load(withVertexCounts(sparse, sparse.vertexCount, active));
+        CHECK_MESSAGE(st.code == StatusCode::InvalidArgument, st.message);
+    }
+}
+
+TEST_CASE("memory: running out of memory is a Status, not an exception (B3)") {
+    const NsdAsset pca = makeSmallAsset(DeformerMode::NeuralPca, true);
+    const NsdAsset residual = makeSmallAsset(DeformerMode::PerVertexResidual, false);
+    for (const NsdAsset* a : {&pca, &residual}) {
+        const std::vector<uint8_t> file = serializeAsset(*a).value();
+        checkOutOfMemory("serializeAsset", [&] { return serializeAsset(*a).status(); });
+        checkOutOfMemory("deserializeAsset", [&] { return deserializeAsset(file).status(); });
+        checkOutOfMemory("CpuNsdSession::create", [&] { return CpuNsdSession::create(*a).status(); });
+    }
+
+    ArmRigSettings small;
+    small.targetVertices = 600u;
+    const auto built = buildArmRig(small);
+    REQUIRE_MESSAGE(built.ok(), built.status().message);
+    const ArmRig& rig = built.value();
+    const std::vector<Pose> poses = generateArmPoses(rig, 12u, 3u, true);
+    const bake::GroundTruthSet truth = bake::makeArmGroundTruth(rig, poses).value();
+    checkOutOfMemory("buildArmRig", [&] { return buildArmRig(small).status(); });
+    const std::vector<Pose> two(poses.begin(), poses.begin() + 2); // few: the caller makes the copy of the argument
+    checkOutOfMemory("makeArmGroundTruth", [&] { return bake::makeArmGroundTruth(rig, two).status(); });
+    const auto obj = std::filesystem::temp_directory_path() / "cynsd_test_memory.obj";
+    checkOutOfMemory("writeObj", [&] {
+        return writeObj(obj, rig.mesh.positions, rig.mesh.normals, rig.mesh.indices);
+    });
+    std::filesystem::remove(obj);
+    for (const DeformerMode mode : {DeformerMode::NeuralPca, DeformerMode::PerVertexResidual}) {
+        bake::BakeInput in;
+        in.mesh = &rig.mesh;
+        in.skeleton = &rig.skeleton;
+        in.activeBones = rig.activeBones;
+        in.metersPerUnit = rig.metersPerUnit;
+        in.train = &truth;
+        in.validation = &truth;
+        bake::BakeSettings settings;
+        settings.mode = mode;
+        settings.backend = bake::BakeBackend::Cpu;
+        settings.pcaModes = 4u;
+        settings.trainSteps = 2u;
+        checkOutOfMemory("bakeDeformer", [&] { return bake::bakeDeformer(in, settings).status(); }, 2u);
+    }
 }

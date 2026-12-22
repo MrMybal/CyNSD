@@ -131,7 +131,8 @@ rest mesh in the rest pose (tested).
 * No unit and no frame of its own: positions are in the unit of the rest mesh
   (`metersPerUnit` only converts the error metrics to millimetres).
 * Quaternions (x, y, z, w), Hamilton product; matrices row-major 3x4, `p' = M p`.
-* `Status` / `Result<T>` of CyNNL everywhere; no exceptions across the API.
+* `Status` / `Result<T>` of CyNNL everywhere; no exceptions across the API (out of memory while saving,
+  loading, baking or creating a session = `StatusCode::OutOfRange`, as in CyNNL).
 * CyNNL 0.4 conventions are kept: `ExternalVkContext`, `IParallelExecutor` (the CPU paths use
   `cynnl::parallelFor`), `setHostAllocator`, `StagingRange`, `SpirvLibrary`, `cynnlEvalInline`, Slang
   flags `-profile spirv_1_6 -fvk-use-scalar-layout -fvk-use-entrypoint-name`.

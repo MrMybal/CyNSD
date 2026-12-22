@@ -73,6 +73,10 @@ enum class DeformerMode : uint32_t {
 inline constexpr uint32_t kMaxInfluences = 4u;     // skin influences per vertex
 inline constexpr uint32_t kMaxActiveBones = 10u;   // 6D features per active bone, MLP input <= 64
 inline constexpr uint32_t kMaxPcaModes = 128u;     // MLP output <= 128 (CyNNL kMaxMlpOutputDim)
+// Most vertices of an asset. A Mode 2 file does not grow with its vertex count: this is what keeps a
+// small file from asking a session for more than about 450 MiB. A Mode 1 file of this many vertices
+// would reach the 4 GiB limit with 20 modes.
+inline constexpr uint32_t kMaxVertices = 1u << 24;
 inline constexpr uint32_t kInvalidSlot = 0xFFFFFFFFu;
 
 // Rest-pose mesh as an engine provides it (non-owning views). Skin data: 4 influences per vertex,

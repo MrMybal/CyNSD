@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <new>
 
 namespace cynsd {
 
@@ -194,7 +195,7 @@ Section sectionAt(const PoseFrames& f, float x) {
 
 } // namespace
 
-Result<ArmRig> buildArmRig(const ArmRigSettings& settings) {
+Result<ArmRig> buildArmRig(const ArmRigSettings& settings) try {
     if (settings.targetVertices < 500u || settings.targetVertices > 4'000'000u) {
         return Status::error(StatusCode::InvalidArgument, "buildArmRig: targetVertices must be in [500, 4M]");
     }
@@ -299,6 +300,8 @@ Result<ArmRig> buildArmRig(const ArmRigSettings& settings) {
         m.tangents[i] = Vec4{t.x, t.y, t.z, 1.0f};
     }
     return rig;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "buildArmRig: out of memory");
 }
 
 Pose armPose(const ArmRig& rig, const ArmPoseParams& p, const Mat3x4& root) {

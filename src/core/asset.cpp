@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <string>
 
 namespace cynsd {
@@ -134,9 +135,15 @@ uint32_t positionsCrc(std::span<const Vec3> positions) noexcept {
     return crcOf(positions.data(), positions.size_bytes());
 }
 
-Status NsdAsset::validate() const {
+Status NsdAsset::validate() const try {
     if (vertexCount == 0u) {
         return Status::error(StatusCode::InvalidArgument, "NsdAsset: vertexCount is 0");
+    }
+    if (vertexCount > kMaxVertices) {
+        return Status::error(StatusCode::OutOfRange, "NsdAsset: more than kMaxVertices vertices");
+    }
+    if (activeVertexCount > vertexCount) {
+        return Status::error(StatusCode::InvalidArgument, "NsdAsset: activeVertexCount > vertexCount");
     }
     if (skeleton.boneCount() == 0u) {
         return Status::error(StatusCode::InvalidArgument, "NsdAsset: empty skeleton");
@@ -203,9 +210,11 @@ Status NsdAsset::validate() const {
         return Status::error(StatusCode::InvalidArgument, "NsdAsset: unknown skinning method");
     }
     return Status::success();
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "NsdAsset: out of memory");
 }
 
-Result<std::vector<uint8_t>> serializeAsset(const NsdAsset& asset) {
+Result<std::vector<uint8_t>> serializeAsset(const NsdAsset& asset) try {
     if (auto st = asset.validate(); !st.ok()) {
         return st;
     }
@@ -308,9 +317,11 @@ Result<std::vector<uint8_t>> serializeAsset(const NsdAsset& asset) {
     h.headerCrc32 = crcOf(&h, 36);
     std::memcpy(out.data(), &h, sizeof(h));
     return out;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "serializeAsset: out of memory");
 }
 
-Result<NsdAsset> deserializeAsset(std::span<const uint8_t> bytes) {
+Result<NsdAsset> deserializeAsset(std::span<const uint8_t> bytes) try {
     auto fail = [](StatusCode c, const char* msg) { return Status::error(c, std::string("deserializeAsset: ") + msg); };
     if (bytes.size() < sizeof(FileHeader)) {
         return fail(StatusCode::InvalidFormat, "truncated header");
@@ -486,6 +497,8 @@ Result<NsdAsset> deserializeAsset(std::span<const uint8_t> bytes) {
         return fail(StatusCode::InvalidFormat, "network dimensions disagree with META");
     }
     return a;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "deserializeAsset: out of memory");
 }
 
 Status saveAsset(const NsdAsset& asset, const std::filesystem::path& path) {

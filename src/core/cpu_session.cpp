@@ -11,6 +11,7 @@
 #include "cynnl/core/thread_pool.hpp"
 
 #include <algorithm>
+#include <new>
 
 namespace cynsd {
 
@@ -36,7 +37,7 @@ CpuNsdSession::~CpuNsdSession() = default;
 CpuNsdSession::CpuNsdSession(CpuNsdSession&&) noexcept = default;
 CpuNsdSession& CpuNsdSession::operator=(CpuNsdSession&&) noexcept = default;
 
-Result<CpuNsdSession> CpuNsdSession::create(const NsdAsset& asset, const CpuSessionOptions& options) {
+Result<CpuNsdSession> CpuNsdSession::create(const NsdAsset& asset, const CpuSessionOptions& options) try {
     if (auto st = asset.validate(); !st.ok()) {
         return st;
     }
@@ -101,6 +102,8 @@ Result<CpuNsdSession> CpuNsdSession::create(const NsdAsset& asset, const CpuSess
     CpuNsdSession s;
     s.impl_ = std::move(impl);
     return s;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "CpuNsdSession: out of memory");
 }
 
 const NsdAsset& CpuNsdSession::asset() const noexcept { return impl_->asset; }

@@ -47,6 +47,8 @@ CRC32 is IEEE 802.3 (`cynnl::crc32`, polynomial 0xEDB88320, initial value and fi
 
 A reader rejects unknown tags, duplicate tags, sections that overlap or leave the file, and any CRC
 mismatch (`StatusCode::ChecksumMismatch`); structural errors return `StatusCode::InvalidFormat`.
+Every size is checked against the size of its section before anything is allocated. The vertex count of
+a Mode 2 file has no such section, hence its limit of 16 777 216 (`kMaxVertices`, in both modes).
 
 ### Sections
 
@@ -66,8 +68,8 @@ mismatch (`StatusCode::ChecksumMismatch`); structural errors return `StatusCode:
 |---:|---|---|
 | 0 | u32 | deformerMode (0 = NeuralPca, 1 = PerVertexResidual) |
 | 4 | u32 | skinningMethod (0 = linear blend, 1 = dual quaternion) |
-| 8 | u32 | vertexCount |
-| 12 | u32 | activeVertexCount (slots; equals vertexCount when dense) |
+| 8 | u32 | vertexCount (1 .. 16 777 216) |
+| 12 | u32 | activeVertexCount (slots; <= vertexCount, equal to it when dense) |
 | 16 | u32 | modeCount K (Mode 1), 0 otherwise |
 | 20 | u32 | boneCount |
 | 24 | u32 | activeBoneCount (<= 10) |

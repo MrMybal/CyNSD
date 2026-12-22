@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -91,7 +92,7 @@ Status SpirvLibrary::addBytes(std::string_view name, std::span<const std::byte> 
     return add(name, words);
 }
 
-Result<uint32_t> SpirvLibrary::loadDirectory(const std::filesystem::path& directory, bool requireAll) {
+Result<uint32_t> SpirvLibrary::loadDirectory(const std::filesystem::path& directory, bool requireAll) try {
     uint32_t loaded = 0u;
     std::map<std::string, std::vector<uint32_t>, std::less<>> staged;
 
@@ -133,6 +134,8 @@ Result<uint32_t> SpirvLibrary::loadDirectory(const std::filesystem::path& direct
         impl_->modules[k] = std::move(v);
     }
     return loaded;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "SpirvLibrary::loadDirectory: out of memory");
 }
 
 std::span<const uint32_t> SpirvLibrary::spirv(std::string_view name) const {

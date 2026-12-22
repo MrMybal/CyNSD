@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -243,7 +244,7 @@ VkNsdSession& VkNsdSession::operator=(VkNsdSession&&) noexcept = default;
 
 Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQueue queue, VkCommandPool commandPool,
                                           const NsdAsset& asset, const MeshView& mesh,
-                                          const VkNsdSessionCreateInfo& info) {
+                                          const VkNsdSessionCreateInfo& info) try {
     if (!ctx.valid()) {
         return Status::error(StatusCode::InvalidArgument, "VkNsdSession: invalid VkContext");
     }
@@ -414,6 +415,8 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
     VkNsdSession s;
     s.impl_ = std::move(impl);
     return s;
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "VkNsdSession: out of memory");
 }
 
 void VkNsdSession::beginFrame(uint32_t frameSlot) noexcept {

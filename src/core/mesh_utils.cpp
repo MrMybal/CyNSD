@@ -9,6 +9,7 @@
 #include "cynnl/core/thread_pool.hpp"
 
 #include <cstdio>
+#include <new>
 #include <string>
 
 namespace cynsd {
@@ -70,7 +71,7 @@ ErrorStats positionError(std::span<const Vec3> a, std::span<const Vec3> b) {
 }
 
 Status writeObj(const std::filesystem::path& path, std::span<const Vec3> positions, std::span<const Vec3> normals,
-                std::span<const uint32_t> indices, std::string_view comment) {
+                std::span<const uint32_t> indices, std::string_view comment) try {
     std::string text = "# CyNSD export\n";
     if (!comment.empty()) {
         text.append("# ").append(comment).append("\n");
@@ -98,6 +99,8 @@ Status writeObj(const std::filesystem::path& path, std::span<const Vec3> positio
     }
     return cynnl::writeFileAtomically(
         path, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+} catch (const std::bad_alloc&) {
+    return Status::error(StatusCode::OutOfRange, "writeObj: out of memory");
 }
 
 } // namespace cynsd

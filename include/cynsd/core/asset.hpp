@@ -104,6 +104,7 @@ void unpackBasisEntry(const uint32_t in[3], Vec3& dp, Vec3& dn) noexcept;
 // crc32 over the float bytes of a list of positions (NsdAsset::restMeshCrc).
 [[nodiscard]] uint32_t positionsCrc(std::span<const Vec3> positions) noexcept;
 
+// Out of memory is a Status (OutOfRange), here and in every function that returns a Status or a Result.
 [[nodiscard]] Result<std::vector<uint8_t>> serializeAsset(const NsdAsset& asset);
 [[nodiscard]] Result<NsdAsset> deserializeAsset(std::span<const uint8_t> bytes);
 // Atomic save (cynnl::writeFileAtomically): on failure (IoError) the previous file is still there and no
