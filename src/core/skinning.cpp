@@ -18,37 +18,49 @@ Status badWeights(size_t vertex, float sum, const char* rule) {
                                                           " have the sum " + std::to_string(sum) + ", " + rule);
 }
 
-float weightSum(const float* w) noexcept { return w[0] + w[1] + w[2] + w[3]; }
-static_assert(kMaxInfluences == 4u);
+float weightSum(const float* w, uint32_t influences) noexcept {
+    float sum = w[0];
+    for (uint32_t k = 1; k < influences; ++k) {
+        sum += w[k];
+    }
+    return sum;
+}
+
+Status checkInfluenceCount(size_t weights, uint32_t influences) {
+    if (!isInfluenceCount(influences) || weights % influences != 0u) {
+        return Status::error(StatusCode::InvalidArgument, "cynsd: skin weights must hold 4 or 8 values per vertex");
+    }
+    return Status::success();
+}
 
 } // namespace
 
-Status checkSkinWeights(std::span<const float> weights) {
-    if (weights.size() % kMaxInfluences != 0u) {
-        return Status::error(StatusCode::InvalidArgument, "cynsd: skin weights must hold 4 values per vertex");
+Status checkSkinWeights(std::span<const float> weights, uint32_t influences) {
+    if (auto st = checkInfluenceCount(weights.size(), influences); !st.ok()) {
+        return st;
     }
-    for (size_t i = 0; i < weights.size(); i += kMaxInfluences) {
-        const float sum = weightSum(&weights[i]);
+    for (size_t i = 0; i < weights.size(); i += influences) {
+        const float sum = weightSum(&weights[i], influences);
         if (!(std::fabs(sum - 1.0f) <= kSkinWeightTolerance)) { // NaN and infinities are refused too
-            return badWeights(i / kMaxInfluences, sum, "not 1 (see normalizeSkinWeights)");
+            return badWeights(i / influences, sum, "not 1 (see normalizeSkinWeights)");
         }
     }
     return Status::success();
 }
 
-Status normalizeSkinWeights(std::span<float> weights) {
-    if (weights.size() % kMaxInfluences != 0u) {
-        return Status::error(StatusCode::InvalidArgument, "cynsd: skin weights must hold 4 values per vertex");
+Status normalizeSkinWeights(std::span<float> weights, uint32_t influences) {
+    if (auto st = checkInfluenceCount(weights.size(), influences); !st.ok()) {
+        return st;
     }
-    for (size_t i = 0; i < weights.size(); i += kMaxInfluences) {
-        const float sum = weightSum(&weights[i]);
+    for (size_t i = 0; i < weights.size(); i += influences) {
+        const float sum = weightSum(&weights[i], influences);
         if (!(sum > 1e-6f) || !std::isfinite(sum)) {
-            return badWeights(i / kMaxInfluences, sum, "which cannot be normalised");
+            return badWeights(i / influences, sum, "which cannot be normalised");
         }
     }
-    for (size_t i = 0; i < weights.size(); i += kMaxInfluences) {
-        const float sum = weightSum(&weights[i]);
-        for (size_t k = 0; k < kMaxInfluences; ++k) {
+    for (size_t i = 0; i < weights.size(); i += influences) {
+        const float sum = weightSum(&weights[i], influences);
+        for (size_t k = 0; k < influences; ++k) {
             weights[i + k] /= sum;
         }
     }
@@ -62,11 +74,12 @@ void computeDualQuats(std::span<const Mat3x4> skin, std::span<DualQuat> out) noe
     }
 }
 
-Mat3x4 vertexTransform(SkinningMethod method,
-                       const uint32_t* idx,
-                       const float* w,
-                       std::span<const Mat3x4> skin,
-                       std::span<const DualQuat> dqs) noexcept {
+namespace {
+
+// N influences: 4 or 8, known to the compiler, which unrolls the loops.
+template <uint32_t N>
+Mat3x4 blendBones(SkinningMethod method, const uint32_t* idx, const float* w, std::span<const Mat3x4> skin,
+                  std::span<const DualQuat> dqs) noexcept {
     if (method == SkinningMethod::Linear) {
         Mat3x4 r{};
         for (int i = 0; i < 3; ++i) {
@@ -74,7 +87,7 @@ Mat3x4 vertexTransform(SkinningMethod method,
                 r.m[i][j] = 0.0f;
             }
         }
-        for (uint32_t k = 0; k < kMaxInfluences; ++k) {
+        for (uint32_t k = 0; k < N; ++k) {
             const float wk = w[k];
             if (wk == 0.0f) {
                 continue;
@@ -94,13 +107,13 @@ Mat3x4 vertexTransform(SkinningMethod method,
     Quat real{0.0f, 0.0f, 0.0f, 0.0f};
     Quat dual{0.0f, 0.0f, 0.0f, 0.0f};
     uint32_t heaviest = 0;
-    for (uint32_t k = 1; k < kMaxInfluences; ++k) {
+    for (uint32_t k = 1; k < N; ++k) {
         if (w[k] > w[heaviest]) {
             heaviest = k;
         }
     }
     const Quat pivot = dqs[idx[heaviest]].real;
-    for (uint32_t k = 0; k < kMaxInfluences; ++k) {
+    for (uint32_t k = 0; k < N; ++k) {
         float wk = w[k];
         if (wk == 0.0f) {
             continue;
@@ -123,13 +136,28 @@ Mat3x4 vertexTransform(SkinningMethod method,
     return mat3x4FromRT(real, Vec3{t.x, t.y, t.z});
 }
 
+} // namespace
+
+Mat3x4 vertexTransform(SkinningMethod method,
+                       const uint32_t* idx,
+                       const float* w,
+                       std::span<const Mat3x4> skin,
+                       std::span<const DualQuat> dqs,
+                       uint32_t influences) noexcept {
+    return influences == kMaxInfluences ? blendBones<kMaxInfluences>(method, idx, w, skin, dqs)
+                                        : blendBones<4u>(method, idx, w, skin, dqs);
+}
+
 namespace {
 
 Status checkMesh(const MeshView& mesh, std::span<const Mat3x4> skin) {
     const size_t v = mesh.restPositions.size();
-    if (mesh.restNormals.size() != v || mesh.skinIndices.size() != v * kMaxInfluences ||
-        mesh.skinWeights.size() != v * kMaxInfluences) {
+    if (mesh.restNormals.size() != v) {
         return Status::error(StatusCode::InvalidArgument, "cynsd: mesh streams have inconsistent sizes");
+    }
+    if (mesh.influencesPerVertex() == 0u) {
+        return Status::error(StatusCode::InvalidArgument,
+                             "cynsd: skinIndices and skinWeights must both hold 4 or 8 values per vertex");
     }
     if (!mesh.restTangents.empty() && mesh.restTangents.size() != v) {
         return Status::error(StatusCode::InvalidArgument, "cynsd: restTangents size mismatch");
@@ -139,7 +167,7 @@ Status checkMesh(const MeshView& mesh, std::span<const Mat3x4> skin) {
             return Status::error(StatusCode::OutOfRange, "cynsd: skin index out of range of the matrix palette");
         }
     }
-    return checkSkinWeights(mesh.skinWeights);
+    return checkSkinWeights(mesh.skinWeights, mesh.influencesPerVertex());
 }
 
 } // namespace
@@ -154,6 +182,7 @@ Status skinMesh(SkinningMethod method,
         return st;
     }
     const uint32_t v = mesh.vertexCount();
+    const uint32_t influences = mesh.influencesPerVertex();
     if ((!dp.empty() && dp.size() != v) || (!dn.empty() && dn.size() != v) ||
         (!out.positions.empty() && out.positions.size() < v) || (!out.normals.empty() && out.normals.size() < v) ||
         (!out.tangents.empty() && (out.tangents.size() < v || mesh.restTangents.empty()))) {
@@ -166,8 +195,8 @@ Status skinMesh(SkinningMethod method,
     }
     cynnl::parallelFor(v, [&](uint32_t b, uint32_t e, uint32_t) {
         for (uint32_t i = b; i < e; ++i) {
-            const Mat3x4 m = vertexTransform(method, &mesh.skinIndices[size_t(i) * 4u],
-                                             &mesh.skinWeights[size_t(i) * 4u], skin, dqs);
+            const Mat3x4 m = vertexTransform(method, &mesh.skinIndices[size_t(i) * influences],
+                                             &mesh.skinWeights[size_t(i) * influences], skin, dqs, influences);
             if (!out.positions.empty()) {
                 const Vec3 p = mesh.restPositions[i] + (dp.empty() ? Vec3{} : dp[i]);
                 out.positions[i] = transformPoint(m, p);
@@ -207,6 +236,7 @@ Status restSpaceDeltas(SkinningMethod method,
         return st;
     }
     const uint32_t v = mesh.vertexCount();
+    const uint32_t influences = mesh.influencesPerVertex();
     const bool withNormals = !posedNormals.empty() && !deltaNormals.empty();
     if (posedPositions.size() != v || deltaPositions.size() != v ||
         (withNormals && (posedNormals.size() != v || deltaNormals.size() != v))) {
@@ -219,8 +249,8 @@ Status restSpaceDeltas(SkinningMethod method,
     }
     cynnl::parallelFor(v, [&](uint32_t b, uint32_t e, uint32_t) {
         for (uint32_t i = b; i < e; ++i) {
-            const Mat3x4 m = vertexTransform(method, &mesh.skinIndices[size_t(i) * 4u],
-                                             &mesh.skinWeights[size_t(i) * 4u], skin, dqs);
+            const Mat3x4 m = vertexTransform(method, &mesh.skinIndices[size_t(i) * influences],
+                                             &mesh.skinWeights[size_t(i) * influences], skin, dqs, influences);
             const Mat3x4 inv = inverseAffine(m);
             deltaPositions[i] = transformPoint(inv, posedPositions[i]) - mesh.restPositions[i];
             if (withNormals) {

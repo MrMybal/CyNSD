@@ -5,7 +5,7 @@ description: Load an asset and evaluate corrections with caller-owned output str
 section: CyNSD manual
 order: 30
 parent: overview
-revision: 2
+revision: 3
 ---
 
 
@@ -32,7 +32,7 @@ return session.value().evaluate(mesh.view(), localRotations, skinningPalette,
 
 - Use unit quaternions `(x, y, z, w)` relative to each bone's parent, in skeleton order.
 - Skinning matrices are `global(bone) * inverse(bind(bone))`, row-major affine 3×4.
-- `MeshView` exposes rest positions/normals, optional tangents and four bone indices/weights per vertex. Weights are finite and sum to one within 0.001; unused influences have zero weight. Other weights are refused with `InvalidArgument` and the vertex number. `normalizeSkinWeights` in `cynsd/core/skinning.hpp` prepares 8-bit weights or weights cut down to four influences.
+- `MeshView` exposes rest positions/normals, optional tangents and 4 or 8 bone indices/weights per vertex: the size of the streams tells which. Give the same weights for the bake and at runtime. Weights are finite and sum to one within 0.001; unused influences have zero weight. Other weights are refused with `InvalidArgument` and the vertex number. `normalizeSkinWeights` in `cynsd/core/skinning.hpp` prepares 8-bit weights or weights cut down to fewer influences.
 - Preserve the baked rest mesh, vertex order, skeleton and skinning method. The CPU path uses the data supplied by the caller; validate it before evaluation.
 - Positions remain in mesh units. `metersPerUnit` affects metrics, not geometry conversion.
 

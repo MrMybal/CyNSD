@@ -5,7 +5,7 @@ description: Référence de l’organisation, des CRC et de la sémantique du fo
 section: Manuel CyNSD
 order: 70
 parent: architecture
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 
@@ -153,7 +153,7 @@ Ici, `pose features` désigne les caractéristiques de pose.
 
 ### Skinning {#skinning}
 
-`M` est le mélange des quatre influences : somme pondérée des matrices 3×4 en LBS ; somme pondérée et normalisée des quaternions duaux unitaires alignés sur le même hémisphère en DQS, avec l’influence de plus fort poids comme pivot (la première en cas d’égalité).
+`M` est le mélange des influences du sommet, 4 ou 8 : somme pondérée des matrices 3×4 en LBS ; somme pondérée et normalisée des quaternions duaux unitaires alignés sur le même hémisphère en DQS, avec l’influence de plus fort poids comme pivot (la première en cas d’égalité).
 
 ~~~text
 p' = M (p_rest + dp)

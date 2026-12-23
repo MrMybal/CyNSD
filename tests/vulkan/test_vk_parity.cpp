@@ -13,6 +13,9 @@
 
 #include <cmath>
 #include <limits>
+#include <map>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace cynsd_vk_test;
@@ -80,7 +83,13 @@ const ArmRig& smallRig() {
     return rig;
 }
 
-NsdAsset bakeSmall(DeformerMode mode, SkinningMethod skinning, bool sparse) {
+// Each variant is baked once per test process.
+const NsdAsset& bakeSmall(DeformerMode mode, SkinningMethod skinning, bool sparse) {
+    static std::map<std::tuple<DeformerMode, SkinningMethod, bool>, NsdAsset> cache;
+    const auto key = std::make_tuple(mode, skinning, sparse);
+    if (const auto it = cache.find(key); it != cache.end()) {
+        return it->second;
+    }
     const ArmRig& r = smallRig();
     auto train = bake::makeArmGroundTruth(r, generateArmPoses(r, 140u, 31u, true));
     REQUIRE(train.ok());
@@ -103,7 +112,7 @@ NsdAsset bakeSmall(DeformerMode mode, SkinningMethod skinning, bool sparse) {
     }
     auto res = bake::bakeDeformer(in, s);
     REQUIRE_MESSAGE(res.ok(), res.status().message);
-    return std::move(res.value().asset);
+    return cache.emplace(key, std::move(res.value().asset)).first->second;
 }
 
 } // namespace
@@ -534,4 +543,108 @@ TEST_CASE("vk session: weights that are not finite or whose sum is not 1 are ref
         mesh.skinWeights[11] = bad;
         CHECK(create().code == StatusCode::InvalidArgument);
     }
+}
+
+TEST_CASE("vk session: 8 influences per vertex, in the four passes (A1)") {
+    CYNSD_REQUIRE_HOST();
+    // Positions, normals, tangents (40 bytes) and previous positions (12 bytes) of one instance.
+    const auto deform = [&](const NsdAsset& asset, const RestMesh& mesh, const Skeleton& sk, const Pose& now,
+                            const Pose& before, bool previous) {
+        const uint32_t v = mesh.vertexCount();
+        vk::VkNsdSessionCreateInfo ci;
+        ci.maxInstances = 2u;
+        ci.previousPositions = previous;
+        auto s = vk::VkNsdSession::create(h->ctx(), h->queue(), h->commandPool(), asset, mesh.view(), ci);
+        REQUIRE_MESSAGE(s.ok(), s.status().message);
+        auto out = hostBuffer(*h, uint64_t(v) * 52u);
+        vk::InstanceOutput o{out.slice(0u, uint64_t(v) * 40u)};
+        vk::VertexLayout layout = interleavedLayout();
+        std::vector<Mat3x4> skin(sk.boneCount());
+        s.value().beginFrame(0u);
+        REQUIRE(sk.computeSkinningMatrices(now, skin).ok());
+        REQUIRE(s.value().setInstancePose(0u, now.localRotations, skin).ok());
+        if (previous) {
+            REQUIRE(sk.computeSkinningMatrices(before, skin).ok());
+            REQUIRE(s.value().setInstancePreviousPose(0u, before.localRotations, skin).ok());
+            o.previousPositions = out.slice(uint64_t(v) * 40u, uint64_t(v) * 12u);
+            layout.previousStride = 12u;
+        }
+        Status rec = Status::success();
+        REQUIRE(h->submitAndWait([&](VkCommandBuffer cmd) {
+                      rec = s.value().recordDeform(cmd, 1u, {&o, 1u}, layout);
+                      s.value().recordOutputBarrier(cmd, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+                  }).ok());
+        REQUIRE_MESSAGE(rec.ok(), rec.message);
+        std::pair<Deformed, std::vector<Vec3>> r;
+        r.first = unpackInterleaved(download<float>(out, size_t(v) * 10u), v);
+        if (previous) {
+            r.second = download<Vec3>(out, v, uint64_t(v) * 40u);
+        }
+        return r;
+    };
+    const auto maxGap = [](std::span<const Vec3> a, std::span<const Vec3> b) {
+        float d = 0.0f;
+        for (size_t i = 0; i < a.size(); ++i) {
+            d = std::max(d, distance(a[i], b[i]));
+        }
+        return d;
+    };
+
+    // 8 different bones per vertex, skinning alone: the GPU equals the CPU.
+    const EightBoneRig e = eightBoneRig(1000u);
+    for (const SkinningMethod m : {SkinningMethod::Linear, SkinningMethod::DualQuaternion}) {
+        const NsdAsset asset = plainAsset(e.skeleton, e.mesh, m, e.activeBones);
+        std::vector<Vec3> p(1000u), n(1000u), before(1000u);
+        std::vector<Vec4> t(1000u);
+        std::vector<Mat3x4> skin(e.skeleton.boneCount());
+        REQUIRE(e.skeleton.computeSkinningMatrices(e.poses[1], skin).ok());
+        REQUIRE(skinMesh(m, e.mesh.view(), {}, {}, skin, DeformOutput{before, {}, {}}).ok());
+        REQUIRE(e.skeleton.computeSkinningMatrices(e.poses[0], skin).ok());
+        REQUIRE(skinMesh(m, e.mesh.view(), {}, {}, skin, DeformOutput{p, n, t}).ok());
+        for (const bool previous : {false, true}) {
+            CAPTURE(int(m));
+            CAPTURE(previous);
+            const auto d = deform(asset, e.mesh, e.skeleton, e.poses[0], e.poses[1], previous);
+            const MaxDiff gap = compare(d.first, p, n, t);
+            const float gapBefore = previous ? maxGap(d.second, before) : 0.0f;
+            std::printf("[vk 8 influences] %s%s: |GPU - CPU| %.2e (normals %.2e, tangents %.2e, previous %.2e)\n",
+                        m == SkinningMethod::Linear ? "LBS" : "DQS", previous ? " + previous" : "", double(gap.pos),
+                        double(gap.nrm), double(gap.tan), double(gapBefore));
+            CHECK(gap.pos < 1e-3f);
+            CHECK(gap.nrm < 1e-3f);
+            CHECK(gap.tan < 1e-3f);
+            CHECK(gapBefore < 1e-3f);
+        }
+    }
+
+    // Baked characters, both modes: 8 influences that make the same skinning as 4.
+    const ArmRig& r = smallRig();
+    const Pose now = armPose(r, strongPose(), someRootTransform());
+    const Pose before = r.skeleton.restPose();
+    for (const DeformerMode mode : {DeformerMode::NeuralPca, DeformerMode::PerVertexResidual}) {
+        const bool pca = mode == DeformerMode::NeuralPca;
+        const NsdAsset& asset = bakeSmall(mode, pca ? SkinningMethod::DualQuaternion : SkinningMethod::Linear, pca);
+        for (const bool previous : {false, true}) {
+            CAPTURE(int(mode));
+            CAPTURE(previous);
+            const auto four = deform(asset, r.mesh, r.skeleton, now, before, previous);
+            const auto wide = deform(asset, withEightInfluences(r.mesh, false), r.skeleton, now, before, previous);
+            const auto halves = deform(asset, withEightInfluences(r.mesh, true), r.skeleton, now, before, previous);
+            for (const auto* d : {&wide, &halves}) {
+                const MaxDiff gap = compare(d->first, four.first.positions, four.first.normals, four.first.tangents);
+                CHECK(gap.pos < 2e-4f);
+                CHECK(gap.nrm < 1e-4f);
+                CHECK(gap.tan < 1e-4f);
+                CHECK((d->second.size() == four.second.size() && maxGap(d->second, four.second) < 2e-4f));
+            }
+        }
+    }
+
+    // Neither 4 nor 8 influences.
+    RestMesh six = r.mesh;
+    six.skinIndices.assign(size_t(six.vertexCount()) * 6u, 0u);
+    six.skinWeights.assign(size_t(six.vertexCount()) * 6u, 1.0f / 6.0f);
+    const NsdAsset plain = plainAsset(r.skeleton, r.mesh, SkinningMethod::Linear, {1u});
+    CHECK(vk::VkNsdSession::create(h->ctx(), h->queue(), h->commandPool(), plain, six.view()).status().code ==
+          StatusCode::InvalidArgument);
 }

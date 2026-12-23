@@ -5,7 +5,7 @@ description: Learn corrective skinning offline and evaluate it in an engine.
 section: CyNSD manual
 order: 0
 
-revision: 2
+revision: 3
 ---
 
 
@@ -29,7 +29,7 @@ CyNSD 0.1.0 is available as source. Bake a reusable `.cynsd` asset once per char
 | `NeuralPca` | One small MLP per character; joint rotations produce K PCA weights | FP16 basis, K = 16, 32, 64 or 128 |
 | `PerVertexResidual` | One MLP evaluation per vertex, using rest position and pose | No PCA basis |
 
-The PCA path shares the network batch and basis reads across instances. The residual path trades basis memory for more network arithmetic. Both support four bone influences per vertex, optional sparse correction storage and up to ten active bones driving the network.
+The PCA path shares the network batch and basis reads across instances. The residual path trades basis memory for more network arithmetic. Both support 4 or 8 bone influences per vertex, optional sparse correction storage and up to ten active bones driving the network.
 
 ## Workflow {#workflow}
 

@@ -48,7 +48,8 @@ std::span<const uint32_t> resolveProgram(const IShaderBinarySource* src, std::st
 }
 
 Result<cynnl::vk::ComputeKernel> makeKernel(const cynnl::vk::VkContext& ctx, const IShaderBinarySource* src,
-                                            std::string_view name, uint32_t storageBuffers, uint32_t pushBytes) {
+                                            std::string_view name, uint32_t storageBuffers, uint32_t pushBytes,
+                                            uint32_t influences) {
     const auto spv = resolveProgram(src, name);
     if (spv.empty()) {
         return Status::error(StatusCode::Unsupported,
@@ -60,6 +61,7 @@ Result<cynnl::vk::ComputeKernel> makeKernel(const cynnl::vk::VkContext& ctx, con
     kd.storageBufferCount = storageBuffers;
     kd.pushConstantBytes = pushBytes;
     kd.allowPushDescriptors = true;
+    kd.specializationConstants = std::span<const uint32_t>(&influences, 1u); // kInfluences of the kernels
     return cynnl::vk::ComputeKernel::create(ctx, kd);
 }
 
@@ -253,9 +255,14 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
         return st;
     }
     const uint32_t v = mesh.vertexCount();
-    if (v != asset.vertexCount || mesh.restNormals.size() != v || mesh.skinIndices.size() != size_t(v) * 4u ||
-        mesh.skinWeights.size() != size_t(v) * 4u || (!mesh.restTangents.empty() && mesh.restTangents.size() != v)) {
+    if (v != asset.vertexCount || mesh.restNormals.size() != v ||
+        (!mesh.restTangents.empty() && mesh.restTangents.size() != v)) {
         return Status::error(StatusCode::InvalidArgument, "VkNsdSession: rest mesh does not match the asset");
+    }
+    const uint32_t influences = mesh.influencesPerVertex();
+    if (influences == 0u) {
+        return Status::error(StatusCode::InvalidArgument,
+                             "VkNsdSession: skinIndices and skinWeights must both hold 4 or 8 values per vertex");
     }
     if (info.checkRestMeshCrc && asset.restMeshCrc != 0u && positionsCrc(mesh.restPositions) != asset.restMeshCrc) {
         return Status::error(StatusCode::InvalidArgument,
@@ -270,7 +277,7 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
             return Status::error(StatusCode::OutOfRange, "VkNsdSession: skin index out of the skeleton");
         }
     }
-    if (auto st = checkSkinWeights(mesh.skinWeights); !st.ok()) {
+    if (auto st = checkSkinWeights(mesh.skinWeights, influences); !st.ok()) {
         return st;
     }
 
@@ -332,8 +339,8 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
     Status st = put(m.restPos, mesh.restPositions.data(), uint64_t(v) * sizeof(Vec3), m.mem.restMesh);
     if (st.ok()) st = put(m.restNrm, mesh.restNormals.data(), uint64_t(v) * sizeof(Vec3), m.mem.restMesh);
     if (st.ok() && m.hasTangents) st = put(m.restTan, mesh.restTangents.data(), uint64_t(v) * sizeof(Vec4), m.mem.restMesh);
-    if (st.ok()) st = put(m.skinIdx, mesh.skinIndices.data(), uint64_t(v) * 16u, m.mem.restMesh);
-    if (st.ok()) st = put(m.skinW, mesh.skinWeights.data(), uint64_t(v) * 16u, m.mem.restMesh);
+    if (st.ok()) st = put(m.skinIdx, mesh.skinIndices.data(), mesh.skinIndices.size_bytes(), m.mem.restMesh);
+    if (st.ok()) st = put(m.skinW, mesh.skinWeights.data(), mesh.skinWeights.size_bytes(), m.mem.restMesh);
     if (st.ok() && asset.isSparse()) {
         st = put(m.slotMap, asset.vertexSlots.data(), uint64_t(v) * 4u, m.mem.restMesh);
     }
@@ -393,7 +400,7 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
     }
     auto kernel = makeKernel(ctx, info.shaderSource, residual ? "cynsd_residual" : "cynsd_deform",
                              residual ? kResidualBuffers : kDeformBuffers,
-                             residual ? uint32_t(sizeof(ResidualPush)) : uint32_t(sizeof(DeformPush)));
+                             residual ? uint32_t(sizeof(ResidualPush)) : uint32_t(sizeof(DeformPush)), influences);
     if (!kernel.ok()) {
         return kernel.status();
     }
@@ -401,7 +408,7 @@ Result<VkNsdSession> VkNsdSession::create(const cynnl::vk::VkContext& ctx, VkQue
     if (info.previousPositions) {
         auto previous = makeKernel(ctx, info.shaderSource, residual ? "cynsd_residual_previous" : "cynsd_deform_previous",
                                    (residual ? kResidualBuffers : kDeformBuffers) + 1u,
-                                   residual ? uint32_t(sizeof(ResidualPush)) : uint32_t(sizeof(DeformPush)));
+                                   residual ? uint32_t(sizeof(ResidualPush)) : uint32_t(sizeof(DeformPush)), influences);
         if (!previous.ok()) {
             return previous.status();
         }

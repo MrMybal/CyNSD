@@ -5,7 +5,7 @@ description: Diagnostiquer les problèmes de compilation, périphérique, asset 
 section: Manuel CyNSD
 order: 90
 parent: overview
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 
@@ -35,7 +35,7 @@ Lire le message du statut retourné. Conserver le fichier `.cynsd` complet, ne p
 
 **Symptôme :** Le statut indique que la somme des poids de skinning d’un sommet n’est pas 1.
 
-Les poids sont sur 8 bits, ont été réduits à quatre influences ou sont endommagés. Appeler `cynsd::normalizeSkinWeights` sur la copie donnée à CyNSD, pour le bake et à l’exécution. Avant ce contrôle, une somme de 0,9 rapprochait le sommet de l’origine de 10 % sans message.
+Les poids sont sur 8 bits, ont été réduits à moins d’influences ou sont endommagés. Appeler `cynsd::normalizeSkinWeights` sur la copie donnée à CyNSD, pour le bake et à l’exécution. Avant ce contrôle, une somme de 0,9 rapprochait le sommet de l’origine de 10 % sans message.
 
 ## Erreur de validation trop élevée {#accuracy}
 

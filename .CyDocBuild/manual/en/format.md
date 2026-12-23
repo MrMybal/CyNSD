@@ -5,7 +5,7 @@ description: Reference for version 1 layout, checksums and deformation semantics
 section: CyNSD manual
 order: 70
 parent: architecture
-revision: 2
+revision: 3
 ---
 
 A `.cynsd` file holds one baked deformer: the skeleton it was baked for, the active bones that drive
@@ -156,7 +156,7 @@ output = (dp / residualPosScale, dn / residualNrmScale)
 
 ### Skinning {#skinning}
 
-With `M` the blend of the vertex's four influences (LBS: weighted sum of the 3x4 skinning matrices;
+With `M` the blend of the vertex's influences, 4 or 8 (LBS: weighted sum of the 3x4 skinning matrices;
 DQS: hemisphere-aligned weighted sum of unit dual quaternions, normalised; the pivot is the
 influence of largest weight, the first one of equals):
 

@@ -151,7 +151,7 @@ output = (dp / residualPosScale, dn / residualNrmScale)
 
 ### Skinning
 
-With `M` the blend of the vertex's four influences (LBS: weighted sum of the 3x4 skinning matrices;
+With `M` the blend of the vertex's influences, 4 or 8 (LBS: weighted sum of the 3x4 skinning matrices;
 DQS: hemisphere-aligned weighted sum of unit dual quaternions, normalised; the pivot is the
 influence of largest weight, the first one of equals):
 
@@ -162,6 +162,10 @@ t' = Gram-Schmidt(normalize(M_3x3 t_rest), n'), handedness t_rest.w unchanged
 ```
 
 Skinning matrices are `global(bone) * inverse(bind(bone))`, row-major 3x4.
+
+The file holds no bone index and no weight: the host gives them with its rest mesh, so an asset is the same
+for 4 and for 8 influences. The corrections are the difference between the target and *this* skinning: give
+the same weights at runtime as for the bake (a mesh cut from 8 to 4 influences needs its own bake).
 
 ## Versioning
 

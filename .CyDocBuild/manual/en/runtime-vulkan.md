@@ -5,7 +5,7 @@ description: Record batched inference and deformation in the engine command buff
 section: CyNSD manual
 order: 40
 parent: overview
-revision: 2
+revision: 3
 ---
 
 
@@ -21,7 +21,7 @@ if (!created.ok()) return created.status();
 auto session = std::move(created.value());
 ~~~
 
-This setup fragment assumes a function returning `Status` and engine-owned inputs. All instances in a session share the baked character asset. `checkRestMeshCrc` defaults to true; EMA weights and automatic inference backend selection are enabled by default. Skin weights must be finite and sum to one within 0.001, otherwise creation returns `InvalidArgument`: call `cynsd::normalizeSkinWeights` first when they are 8-bit or were cut down to four influences.
+This setup fragment assumes a function returning `Status` and engine-owned inputs. All instances in a session share the baked character asset. `checkRestMeshCrc` defaults to true; EMA weights and automatic inference backend selection are enabled by default. The rest mesh has 4 or 8 skin influences per vertex, told by the size of its streams; 8 take 32 bytes more per vertex, and about 0.02 ms more for 16 characters of 50 000 vertices (RTX 3090). Skin weights must be finite and sum to one within 0.001, otherwise creation returns `InvalidArgument`: call `cynsd::normalizeSkinWeights` first when they are 8-bit or were cut down to fewer influences.
 
 ## Record a frame {#frame}
 
@@ -77,7 +77,7 @@ The option doubles the per-instance data and the MLP batch. PCA mode reads its b
 - `recordInfer` writes the Mode 1 coefficient buffer. It is a no-op in residual mode.
 - `recordDeformPass` consumes those coefficients or a valid `coefficientsOverride` buffer laid out as `[instance][K]` FP32. With `previousPositions` it is `[instance][2][K]`, current then previous, as in `coefficientBuffer()`.
 - `coefficientBuffer()`, `inferBackend()` and `memoryStats()` expose coefficients, selected backend and device-memory costs.
-- With `CYNSD_EMBED_SPIRV=OFF`, provide an `IShaderBinarySource` through `shaderSource`; `SpirvLibrary` can supply external binaries. Update them together with the C++ library; `previousPositions` needs `cynsd_deform_previous` or `cynsd_residual_previous`.
+- With `CYNSD_EMBED_SPIRV=OFF`, provide an `IShaderBinarySource` through `shaderSource`; `SpirvLibrary` can supply external binaries. Update them together with the C++ library: programs older than the 8-influence support would read such a mesh wrongly; `previousPositions` needs `cynsd_deform_previous` or `cynsd_residual_previous`.
 - Engines applying corrections in their own pass can `import cynsd;` from `shaders/public/cynsd.slang`. The module provides basis decoding, LBS/DQS and frame updates; it does not replace the engine's inference and buffer setup.
 
 The session is not thread-safe. With `maxFramesInFlight = 0` it has one slot; the host waits before reusing it. See [runtime troubleshooting](doc:troubleshooting#frames) for flicker or validation errors.

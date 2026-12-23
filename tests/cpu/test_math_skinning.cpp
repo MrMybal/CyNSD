@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -223,9 +224,9 @@ TEST_CASE("skinning: weights that are not finite or whose sum is not 1 are refus
 TEST_CASE("skinning: normalizeSkinWeights repairs the weights of a host, or changes nothing (B4)") {
     // 8-bit weights, and weights cut from 8 to 4 influences.
     std::vector<float> w = {127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 0.0f, 0.3f, 0.3f, 0.2f, 0.1f, 1.0f, 0.0f, 0.0f, 0.0f};
-    CHECK(!checkSkinWeights(w).ok());
-    REQUIRE(normalizeSkinWeights(w).ok());
-    CHECK(checkSkinWeights(w).ok());
+    CHECK(!checkSkinWeights(w, 4u).ok());
+    REQUIRE(normalizeSkinWeights(w, 4u).ok());
+    CHECK(checkSkinWeights(w, 4u).ok());
     CHECK(w[0] == 0.5f);
     CHECK(w[4] == doctest::Approx(1.0 / 3.0));
     CHECK(w[7] == doctest::Approx(1.0 / 9.0));
@@ -234,9 +235,147 @@ TEST_CASE("skinning: normalizeSkinWeights repairs the weights of a host, or chan
         CAPTURE(bad);
         std::vector<float> v = {0.5f, 0.4f, 0.0f, 0.0f, 0.3f, bad, 0.0f, 0.0f};
         const std::vector<float> before = v;
-        CHECK(normalizeSkinWeights(v).code == StatusCode::InvalidArgument);
+        CHECK(normalizeSkinWeights(v, 4u).code == StatusCode::InvalidArgument);
         CHECK(std::equal(v.begin(), v.begin() + 5, before.begin()));
     }
-    CHECK(!checkSkinWeights(std::span<const float>(w).first(5)).ok());
-    CHECK(checkSkinWeights({}).ok());
+    CHECK(!checkSkinWeights(std::span<const float>(w).first(5), 4u).ok());
+    CHECK(checkSkinWeights({}, 4u).ok());
+
+    // 8 influences per vertex: the sum is the one of the 8 weights (A1).
+    std::vector<float> e = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.2f, 0, 0, 0, 0, 0, 0, 0, 3.0f};
+    CHECK(!checkSkinWeights(e, 8u).ok());
+    REQUIRE(normalizeSkinWeights(e, 8u).ok());
+    CHECK(checkSkinWeights(e, 8u).ok());
+    CHECK(e[0] == doctest::Approx(1.0 / 9.0));
+    CHECK(e[7] == doctest::Approx(2.0 / 9.0));
+    CHECK(e[15] == 1.0f);
+    CHECK(!checkSkinWeights(e, 4u).ok());
+    for (const uint32_t n : {0u, 1u, 2u, 3u, 5u, 6u, 7u, 16u}) {
+        CAPTURE(n);
+        CHECK(checkSkinWeights(e, n).code == StatusCode::InvalidArgument);
+        CHECK(normalizeSkinWeights(e, n).code == StatusCode::InvalidArgument);
+    }
+    CHECK(!checkSkinWeights(std::span<const float>(e).first(12), 8u).ok());
+}
+
+TEST_CASE("skinning: 8 influences per vertex, LBS and DQS (A1)") {
+    const EightBoneRig r = eightBoneRig(800u);
+    const uint32_t v = r.mesh.vertexCount();
+    std::vector<Mat3x4> skin(r.skeleton.boneCount());
+    REQUIRE(r.skeleton.computeSkinningMatrices(r.poses[0], skin).ok());
+    std::vector<DualQuat> dqs(skin.size());
+    computeDualQuats(skin, dqs);
+
+    // The definition, in double precision.
+    const auto expected = [&](SkinningMethod method, uint32_t i) {
+        const uint32_t* idx = &r.mesh.skinIndices[size_t(i) * 8u];
+        const float* w = &r.mesh.skinWeights[size_t(i) * 8u];
+        const Vec3 p = r.mesh.positions[i];
+        double x[3] = {};
+        if (method == SkinningMethod::Linear) {
+            for (uint32_t k = 0; k < 8u; ++k) {
+                for (int c = 0; c < 3; ++c) {
+                    const float* m = skin[idx[k]].m[c];
+                    x[c] += double(w[k]) * (double(m[0]) * p.x + double(m[1]) * p.y + double(m[2]) * p.z + double(m[3]));
+                }
+            }
+            return Vec3{float(x[0]), float(x[1]), float(x[2])};
+        }
+        const uint32_t heaviest = i % 8u; // as eightBoneRig makes them
+        double q[8] = {};
+        for (uint32_t k = 0; k < 8u; ++k) {
+            const DualQuat& d = dqs[idx[k]];
+            const double s = dot(d.real, dqs[idx[heaviest]].real) < 0.0f ? -double(w[k]) : double(w[k]);
+            const float c[8] = {d.real.x, d.real.y, d.real.z, d.real.w, d.dual.x, d.dual.y, d.dual.z, d.dual.w};
+            for (int j = 0; j < 8; ++j) {
+                q[j] += s * double(c[j]);
+            }
+        }
+        const double n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        const Quat real{float(q[0] / n), float(q[1] / n), float(q[2] / n), float(q[3] / n)};
+        const Quat dual{float(q[4] / n), float(q[5] / n), float(q[6] / n), float(q[7] / n)};
+        const Quat t = scale(dual * conjugate(real), 2.0f);
+        return rotate(real, p) + Vec3{t.x, t.y, t.z};
+    };
+
+    for (const SkinningMethod m : {SkinningMethod::Linear, SkinningMethod::DualQuaternion}) {
+        CAPTURE(int(m));
+        std::vector<Vec3> p(v), n(v), dp(v), dn(v), backP(v), backN(v);
+        const Status st = skinMesh(m, r.mesh.view(), {}, {}, skin, DeformOutput{p, n, {}});
+        REQUIRE_MESSAGE(st.ok(), st.message);
+        float worst = 0.0f;
+        for (uint32_t i = 0; i < v; ++i) {
+            worst = std::max(worst, distance(p[i], expected(m, i)));
+        }
+        CHECK(worst < 1e-3f);
+
+        // What the baker does: the deltas of a target, then the target again.
+        std::vector<Vec3> target = p;
+        for (uint32_t i = 0; i < v; ++i) {
+            target[i] = target[i] + Vec3{0.5f, -0.25f, 0.01f * float(i % 50u)};
+        }
+        if (m == SkinningMethod::DualQuaternion) { // the LBS blend of distant rotations is not always invertible
+            REQUIRE(restSpaceDeltas(m, r.mesh.view(), skin, target, n, dp, dn).ok());
+            REQUIRE(skinMesh(m, r.mesh.view(), dp, dn, skin, DeformOutput{backP, backN, {}}).ok());
+            CHECK(maxDist(backP, target) < 1e-3f);
+            CHECK(maxDist(backN, n) < 1e-3f);
+        }
+    }
+}
+
+TEST_CASE("skinning: 4 influences, or the same with 4 unused ones, give the same bits (A1)") {
+    auto rig = buildArmRig(ArmRigSettings{2000u, true, 0.3f, 1.0f, true});
+    REQUIRE(rig.ok());
+    const ArmRig& r = rig.value();
+    const uint32_t v = r.mesh.vertexCount();
+    const RestMesh wide = withEightInfluences(r.mesh, false);
+    const RestMesh halves = withEightInfluences(r.mesh, true);
+    std::vector<Mat3x4> skin(r.skeleton.boneCount());
+    REQUIRE(r.skeleton.computeSkinningMatrices(armPose(r, strongPose(), someRootTransform()), skin).ok());
+    for (const SkinningMethod m : {SkinningMethod::Linear, SkinningMethod::DualQuaternion}) {
+        CAPTURE(int(m));
+        std::vector<Vec3> p4(v), n4(v), p8(v), n8(v), ph(v), nh(v);
+        std::vector<Vec4> t4(v), t8(v), th(v);
+        REQUIRE(skinMesh(m, r.mesh.view(), {}, {}, skin, DeformOutput{p4, n4, t4}).ok());
+        REQUIRE(skinMesh(m, wide.view(), {}, {}, skin, DeformOutput{p8, n8, t8}).ok());
+        REQUIRE(skinMesh(m, halves.view(), {}, {}, skin, DeformOutput{ph, nh, th}).ok());
+        CHECK(std::memcmp(p4.data(), p8.data(), v * sizeof(Vec3)) == 0);
+        CHECK(std::memcmp(n4.data(), n8.data(), v * sizeof(Vec3)) == 0);
+        CHECK(std::memcmp(t4.data(), t8.data(), v * sizeof(Vec4)) == 0);
+        CHECK(maxDist(p4, ph) < 1e-4f);
+        CHECK(maxDist(n4, nh) < 1e-5f);
+    }
+}
+
+TEST_CASE("skinning: 4 or 8 influences per vertex, nothing else (A1)") {
+    RestMesh mesh;
+    mesh.positions.assign(6u, Vec3{10.0f, 0.0f, 0.0f});
+    mesh.normals.assign(6u, Vec3{0.0f, 0.0f, 1.0f});
+    const std::vector<Mat3x4> skin(1u);
+    std::vector<Vec3> out(6u);
+    const auto status = [&](size_t indices, size_t weights) {
+        mesh.skinIndices.assign(6u * indices, 0u);
+        mesh.skinWeights.assign(6u * weights, 1.0f / float(weights));
+        return skinMesh(SkinningMethod::Linear, mesh.view(), {}, {}, skin, DeformOutput{out, {}, {}}).code;
+    };
+    CHECK(status(4u, 4u) == StatusCode::Ok);
+    CHECK(status(8u, 8u) == StatusCode::Ok);
+    CHECK(status(4u, 8u) == StatusCode::InvalidArgument);
+    CHECK(status(8u, 4u) == StatusCode::InvalidArgument);
+    for (const size_t n : {1u, 2u, 3u, 5u, 6u, 7u, 9u, 12u, 16u}) {
+        CAPTURE(n);
+        CHECK(status(n, n) == StatusCode::InvalidArgument);
+    }
+    // The checks of B4 look at the 8 influences: the bone and the weight of the last one.
+    mesh.skinIndices.assign(48u, 0u);
+    mesh.skinWeights.assign(48u, 0.125f);
+    const auto skinned = [&] { return skinMesh(SkinningMethod::Linear, mesh.view(), {}, {}, skin, DeformOutput{out, {}, {}}); };
+    CHECK(skinned().ok());
+    mesh.skinIndices[39] = 1u;
+    CHECK(skinned().code == StatusCode::OutOfRange);
+    mesh.skinIndices[39] = 0u;
+    mesh.skinWeights[39] = 0.0f;
+    const Status st = skinned();
+    CHECK(st.code == StatusCode::InvalidArgument);
+    CHECK(st.message.find("vertex 4") != std::string::npos);
 }

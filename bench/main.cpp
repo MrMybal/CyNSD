@@ -5,13 +5,14 @@
 // character, 10k / 50k / 100k vertices x 32 / 64 PCA modes x 1 / 16 characters, plus Mode 2.
 //
 //   cynsd-bench [--quick] [--iterations N] [--report FILE.md] [--dump-meshes DIR] [--no-residual]
-//               [--previous] [--vertices N]
+//               [--previous] [--influences] [--vertices N]
 //
 // Every configuration is baked on the GPU first (real assets, real accuracy). Latencies are GPU
 // timestamps of the recorded passes (median over the iterations), outputs go to a device-local
 // interleaved vertex buffer (position + normal + tangent, 40 bytes / vertex) as an engine would bind.
 // --previous: also measures the passes that write the positions of the previous pose (motion vectors, 12 bytes /
-// vertex more). --vertices: one character size instead of the list.
+// vertex more). --influences: also measures 8 skin influences per vertex against 4, all with a weight.
+// --vertices: one character size instead of the list.
 
 #include "cynsd/bake/baker.hpp"
 #include "cynsd/core/arm_rig.hpp"
@@ -47,6 +48,7 @@ struct Options {
     bool quick = false;
     bool residual = true;
     bool previous = false;
+    bool influences = false;
     uint32_t vertices = 0; ///< 0 = the list of sizes
     uint32_t iterations = 200u;
     std::string report;
@@ -273,13 +275,13 @@ void setPoses(vk::VkNsdSession& s, const Character& c, uint32_t instances) {
 }
 
 Timing measureSession(const cynnl::vk::HeadlessHost& h, Bench& bench, const NsdAsset& asset, const Character& c,
-                      uint32_t instances, bool previous, uint32_t iterations, vk::VkNsdMemoryStats* stats = nullptr) {
+                      const RestMesh& mesh, uint32_t instances, bool previous, uint32_t iterations, vk::VkNsdMemoryStats* stats = nullptr) {
     vk::VkNsdSessionCreateInfo ci;
     ci.maxInstances = instances;
     ci.previousPositions = previous;
-    auto s = vk::VkNsdSession::create(h.ctx(), h.queue(), h.commandPool(), asset, c.rig.mesh.view(), ci);
+    auto s = vk::VkNsdSession::create(h.ctx(), h.queue(), h.commandPool(), asset, mesh.view(), ci);
     if (!s.ok()) die(s.status().message);
-    Outputs o = makeOutputs(h, c.rig.mesh.vertexCount(), instances, previous);
+    Outputs o = makeOutputs(h, mesh.vertexCount(), instances, previous);
     setPoses(s.value(), c, instances);
     if (stats != nullptr) {
         *stats = s.value().memoryStats();
@@ -287,22 +289,59 @@ Timing measureSession(const cynnl::vk::HeadlessHost& h, Bench& bench, const NsdA
     return bench.measure(s.value(), instances, o.outs, engineLayout(previous), iterations);
 }
 
+// The rest mesh with `influences` (4 or 8) bones per vertex that all have the same weight: the cost of the
+// skinning, whatever the character. (Its shape is not the one the asset was baked for.)
+RestMesh evenInfluences(const ArmRig& rig, uint32_t influences) {
+    RestMesh m = rig.mesh;
+    m.skinIndices.resize(m.positions.size() * influences);
+    m.skinWeights.assign(m.positions.size() * influences, 1.0f / float(influences));
+    for (size_t i = 0; i < m.skinIndices.size(); ++i) {
+        m.skinIndices[i] = static_cast<uint32_t>(i % rig.skeleton.boneCount());
+    }
+    return m;
+}
+
+struct Variant {
+    const RestMesh& mesh;
+    bool previous;
+};
+
 // The difference is small next to the noise of a shared GPU: both variants are measured in turn and
 // their fastest iterations are compared.
-void addPreviousRow(std::ostringstream& out, const cynnl::vk::HeadlessHost& h, Bench& bench, const NsdAsset& asset,
-                    const Character& c, uint32_t instances, uint32_t iterations) {
-    double plain = 1e30, previous = 1e30;
+void addComparisonRow(std::ostringstream& out, const char* what, const cynnl::vk::HeadlessHost& h, Bench& bench,
+                      const NsdAsset& asset, const Character& c, uint32_t instances, const Variant& a, const Variant& b,
+                      uint32_t iterations) {
+    double msA = 1e30, msB = 1e30;
     for (uint32_t turn = 0; turn < 3u; ++turn) {
-        plain = std::min(plain, measureSession(h, bench, asset, c, instances, false, iterations).fastestMs);
-        previous = std::min(previous, measureSession(h, bench, asset, c, instances, true, iterations).fastestMs);
+        msA = std::min(msA, measureSession(h, bench, asset, c, a.mesh, instances, a.previous, iterations).fastestMs);
+        msB = std::min(msB, measureSession(h, bench, asset, c, b.mesh, instances, b.previous, iterations).fastestMs);
     }
     const std::string mode = asset.mode == DeformerMode::NeuralPca ? "PCA, K = " + std::to_string(asset.modeCount)
                                                                    : std::string("per-vertex residual");
     char line[256];
     std::snprintf(line, sizeof(line), "| %u | %s | %u | %.4f | %.4f | %+.4f |\n", c.rig.mesh.vertexCount(),
-                  mode.c_str(), instances, plain, previous, previous - plain);
+                  mode.c_str(), instances, msA, msB, msB - msA);
     out << line;
-    std::printf("[previous] %s", line);
+    std::printf("[%s] %s", what, line);
+}
+
+struct Comparisons {
+    std::ostringstream previous;
+    std::ostringstream influences;
+};
+
+void addComparisons(Comparisons& out, const cynnl::vk::HeadlessHost& h, Bench& bench, const NsdAsset& asset,
+                    const Character& c, uint32_t instances, const Options& opt) {
+    if (opt.previous) {
+        addComparisonRow(out.previous, "previous", h, bench, asset, c, instances, {c.rig.mesh, false},
+                         {c.rig.mesh, true}, opt.iterations);
+    }
+    if (opt.influences) {
+        const RestMesh four = evenInfluences(c.rig, 4u);
+        const RestMesh eight = evenInfluences(c.rig, 8u);
+        addComparisonRow(out.influences, "influences", h, bench, asset, c, instances, {four, false}, {eight, false},
+                         opt.iterations);
+    }
 }
 
 double cpuDeformMs(const NsdAsset& asset, const Character& c) {
@@ -426,13 +465,14 @@ int main(int argc, char** argv) {
         if (a == "--quick") opt.quick = true;
         else if (a == "--no-residual") opt.residual = false;
         else if (a == "--previous") opt.previous = true;
+        else if (a == "--influences") opt.influences = true;
         else if (a == "--vertices") opt.vertices = static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
         else if (a == "--iterations") opt.iterations = static_cast<uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
         else if (a == "--report") opt.report = next();
         else if (a == "--dump-meshes") opt.dumpDir = next();
         else if (a == "--help" || a == "-h") {
             std::printf("cynsd-bench [--quick] [--iterations N] [--report FILE.md] [--dump-meshes DIR] [--no-residual] "
-                        "[--previous] [--vertices N]\n");
+                        "[--previous] [--influences] [--vertices N]\n");
             return 0;
         } else die("unknown argument " + a);
     }
@@ -472,10 +512,13 @@ void run(cynnl::vk::HeadlessHost& h, const Options& opt) {
     res << "\n### Mode 2 (per-vertex residual, cynnlEvalInline)\n\n"
         << "| vertices | chars | deform (ms) | accuracy mm (LBS) |\n|---:|---:|---:|---|\n";
 
-    std::ostringstream prev;
-    prev << "\n### Positions of the previous frame (motion vectors)\n\n"
-         << "| vertices | mode | chars | plain total (ms) | with previous (ms) | difference (ms) |\n"
-            "|---:|---|---:|---:|---:|---:|\n";
+    Comparisons cmp;
+    cmp.previous << "\n### Positions of the previous frame (motion vectors)\n\n"
+                 << "| vertices | mode | chars | plain total (ms) | with previous (ms) | difference (ms) |\n"
+                    "|---:|---|---:|---:|---:|---:|\n";
+    cmp.influences << "\n### Skin influences per vertex (all with a weight)\n\n"
+                   << "| vertices | mode | chars | 4 influences (ms) | 8 influences (ms) | difference (ms) |\n"
+                      "|---:|---|---:|---:|---:|---:|\n";
 
     const std::vector<uint32_t> sizes = opt.vertices != 0u ? std::vector<uint32_t>{opt.vertices}
                                         : opt.quick        ? std::vector<uint32_t>{10000u, 50000u}
@@ -499,10 +542,8 @@ void run(cynnl::vk::HeadlessHost& h, const Options& opt) {
             const double cpuMs = cpuDeformMs(asset, c);
             for (uint32_t n : {1u, 16u}) {
                 vk::VkNsdMemoryStats ms;
-                const Timing t = measureSession(h, bench, asset, c, n, false, opt.iterations, &ms);
-                if (opt.previous) {
-                    addPreviousRow(prev, h, bench, asset, c, n, opt.iterations);
-                }
+                const Timing t = measureSession(h, bench, asset, c, c.rig.mesh, n, false, opt.iterations, &ms);
+                addComparisons(cmp, h, bench, asset, c, n, opt);
                 char cpuCol[32] = "-";
                 if (n == 1u) {
                     std::snprintf(cpuCol, sizeof(cpuCol), "%.3f", cpuMs);
@@ -534,10 +575,8 @@ void run(cynnl::vk::HeadlessHost& h, const Options& opt) {
             bake::BakeResult b = bakeOn(gctx, c, train.value(), DeformerMode::PerVertexResidual, 0u, 3000u);
             std::printf("[cynsd-bench] baked Mode 2, %u vertices in %.1f s\n", v, nowSeconds() - t0);
             for (uint32_t n : {1u, 16u}) {
-                const Timing t = measureSession(h, bench, b.asset, c, n, false, opt.iterations);
-                if (opt.previous) {
-                    addPreviousRow(prev, h, bench, b.asset, c, n, opt.iterations);
-                }
+                const Timing t = measureSession(h, bench, b.asset, c, c.rig.mesh, n, false, opt.iterations);
+                addComparisons(cmp, h, bench, b.asset, c, n, opt);
                 char line[256];
                 std::snprintf(line, sizeof(line), "| %u | %u | %.4f | %.3f / %.2f (%.2f / %.1f) |\n", v, n, t.totalMs,
                               double(b.asset.metrics.nsdMeanErrorMm), double(b.asset.metrics.nsdMaxErrorMm),
@@ -555,7 +594,10 @@ void run(cynnl::vk::HeadlessHost& h, const Options& opt) {
         md << res.str();
     }
     if (opt.previous) {
-        md << prev.str();
+        md << cmp.previous.str();
+    }
+    if (opt.influences) {
+        md << cmp.influences.str();
     }
     if (dumpAsset != nullptr && dumpChar) {
         dumpMeshes(h, opt, *dumpChar, *dumpAsset, md);

@@ -5,7 +5,7 @@ description: Understand targets, corrective reconstruction and the reference cha
 section: CyNSD manual
 order: 60
 parent: overview
-revision: 2
+revision: 3
 ---
 
 
@@ -41,7 +41,7 @@ The per-vertex network takes the rest position normalized to the mesh bounding b
 
 ## Skinning and tangent frame {#skinning}
 
-LBS blends four row-major 3×4 matrices. DQS blends unit dual quaternions, aligning signs to the hemisphere of the influence of largest weight. Both CPU and public Slang code use the same arithmetic. Normals are corrected in rest space then transformed by the blended 3×3. Tangents are re-orthogonalized against the result, with a fallback for degenerate rest tangents; handedness is retained.
+A mesh has 4 or 8 influences per vertex. LBS blends the row-major 3×4 matrices of its bones. DQS blends unit dual quaternions, aligning signs to the hemisphere of the influence of largest weight. Both CPU and public Slang code use the same arithmetic. Normals are corrected in rest space then transformed by the blended 3×3. Tangents are re-orthogonalized against the result, with a fallback for degenerate rest tangents; handedness is retained.
 
 ~~~text
 p' = M (p_rest + dp)

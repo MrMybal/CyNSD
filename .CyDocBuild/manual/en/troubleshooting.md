@@ -5,7 +5,7 @@ description: Diagnose build, device, asset and deformation problems.
 section: CyNSD manual
 order: 90
 parent: overview
-revision: 2
+revision: 3
 ---
 
 
@@ -35,7 +35,7 @@ Read the returned status message. Keep the complete `.cynsd` file, do not edit b
 
 **Symptom:** The status says that skin weights of a vertex do not have the sum 1.
 
-The weights are 8-bit, were cut down to four influences or are damaged. Call `cynsd::normalizeSkinWeights` on the copy given to CyNSD, for the bake and at runtime. Before this check, a sum of 0.9 pulled the vertex 10% closer to the origin without a message.
+The weights are 8-bit, were cut down to fewer influences or are damaged. Call `cynsd::normalizeSkinWeights` on the copy given to CyNSD, for the bake and at runtime. Before this check, a sum of 0.9 pulled the vertex 10% closer to the origin without a message.
 
 ## Validation error is too high {#accuracy}
 

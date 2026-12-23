@@ -5,7 +5,7 @@ description: Choisir les réglages et fournir vos propres références posées.
 section: Manuel CyNSD
 order: 20
 parent: overview
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 
@@ -68,4 +68,4 @@ Cet exemple de corps de fonction suppose que le moteur possède déjà le mailla
 
 Le baker applique le skinning inverse aux références pour obtenir les deltas au repos. La PCA compresse les deltas de position et ajuste les modes de normales ; CyNNL apprend la correspondance entre caractéristiques de pose et coefficients. La base utilise FP16 avec des facteurs par ligne. Le mode résiduel apprend les deltas de position/normale par sommet sans PCA.
 
-Utiliser des poses inédites couvrant l’enveloppe des mouvements. `validateAsset` renvoie les erreurs moyennes/maximales du skinning simple et de CyNSD en millimètres. Sans données de validation, les métriques stockées restent à zéro ; cela ne correspond pas à une erreur nulle mesurée. Augmenter la couverture des poses, les modes ou la durée d’apprentissage si le [résultat est insuffisant](doc:troubleshooting#accuracy). Refaire le bake après modification du maillage au repos, du squelette ou de la méthode de skinning.
+Utiliser des poses inédites couvrant l’enveloppe des mouvements. `validateAsset` renvoie les erreurs moyennes/maximales du skinning simple et de CyNSD en millimètres. Sans données de validation, les métriques stockées restent à zéro ; cela ne correspond pas à une erreur nulle mesurée. Augmenter la couverture des poses, les modes ou la durée d’apprentissage si le [résultat est insuffisant](doc:troubleshooting#accuracy). Refaire le bake après modification du maillage au repos, du squelette, des poids de skinning ou de la méthode de skinning.

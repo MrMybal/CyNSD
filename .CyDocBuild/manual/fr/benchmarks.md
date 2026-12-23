@@ -5,7 +5,7 @@ description: Interpréter latence, précision, mémoire et commande de benchmark
 section: Manuel CyNSD
 order: 80
 parent: overview
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 
@@ -42,4 +42,4 @@ L’option `cynsd-bench --dump-meshes DIR` exporte une pose marquée du personna
 .\build\vk-release\bench\cynsd-bench.exe --report build/bench.md --dump-meshes build/meshes
 ~~~
 
-Le benchmark prépare chaque configuration sur GPU puis mesure les timestamps pour 10k/50k/100k sommets × K=32/64 × 1/16 personnages, la mémoire et le mode résiduel. `--dump-meshes` exporte `rest.obj`, `gt_pose.obj`, `lbs_only.obj`, `cynsd_deformed.obj` et un README des erreurs. Les résultats dépendent du GPU, du pilote, du build et des données ; le tableau décrit ce rig synthétique et ne garantit pas la latence ou la précision d’autres personnages.
+Le benchmark prépare chaque configuration sur GPU puis mesure les timestamps pour 10k/50k/100k sommets × K=32/64 × 1/16 personnages, la mémoire et le mode résiduel. `--dump-meshes` exporte `rest.obj`, `gt_pose.obj`, `lbs_only.obj`, `cynsd_deformed.obj` et un README des erreurs. `--previous` et `--influences` mesurent aussi les positions de l’image précédente, et 8 influences de skinning par sommet contre 4. Les résultats dépendent du GPU, du pilote, du build et des données ; le tableau décrit ce rig synthétique et ne garantit pas la latence ou la précision d’autres personnages.

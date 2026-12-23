@@ -5,7 +5,7 @@ description: Interpret latency, accuracy, memory and the benchmark command.
 section: CyNSD manual
 order: 80
 parent: overview
-revision: 1
+revision: 2
 ---
 
 ## RTX 3090 reference {#results}
@@ -50,4 +50,4 @@ back from the GPU) 0.28 mm.
 .\build\vk-release\bench\cynsd-bench.exe --report build/bench.md --dump-meshes build/meshes
 ~~~
 
-The benchmark bakes every configuration on the GPU, then measures timestamps for 10k/50k/100k vertices × K=32/64 × 1/16 characters, memory and residual mode. `--dump-meshes` exports `rest.obj`, `gt_pose.obj`, `lbs_only.obj`, `cynsd_deformed.obj` plus a mesh-error README. Results depend on the GPU, driver, build and dataset; the table is a measurement of this synthetic rig, not a latency or accuracy guarantee for other characters.
+The benchmark bakes every configuration on the GPU, then measures timestamps for 10k/50k/100k vertices × K=32/64 × 1/16 characters, memory and residual mode. `--dump-meshes` exports `rest.obj`, `gt_pose.obj`, `lbs_only.obj`, `cynsd_deformed.obj` plus a mesh-error README. `--previous` and `--influences` also measure the positions of the previous frame, and 8 skin influences per vertex against 4. Results depend on the GPU, driver, build and dataset; the table is a measurement of this synthetic rig, not a latency or accuracy guarantee for other characters.

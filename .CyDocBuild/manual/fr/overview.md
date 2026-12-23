@@ -5,7 +5,7 @@ description: Apprendre des corrections hors ligne et les évaluer dans un moteur
 section: Manuel CyNSD
 order: 0
 
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 
@@ -29,7 +29,7 @@ CyNSD 0.1.0 est disponible sous forme de sources. Un asset `.cynsd` est prépar�
 | `NeuralPca` | Un petit MLP par personnage ; les rotations articulaires produisent K poids PCA | Base FP16, K = 16, 32, 64 ou 128 |
 | `PerVertexResidual` | Une évaluation du MLP par sommet, à partir de sa position au repos et de la pose | Aucune base PCA |
 
-Le mode PCA partage le lot d’inférence et les lectures de la base entre instances. Le mode résiduel réduit la mémoire consacrée à la base au prix de calculs supplémentaires. Les deux acceptent quatre influences osseuses par sommet, un stockage creux optionnel des corrections et dix os actifs au maximum pour piloter le réseau.
+Le mode PCA partage le lot d’inférence et les lectures de la base entre instances. Le mode résiduel réduit la mémoire consacrée à la base au prix de calculs supplémentaires. Les deux acceptent 4 ou 8 influences osseuses par sommet, un stockage creux optionnel des corrections et dix os actifs au maximum pour piloter le réseau.
 
 ## Parcours des données {#workflow}
 

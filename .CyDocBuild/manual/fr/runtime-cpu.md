@@ -5,7 +5,7 @@ description: Charger un asset et évaluer les corrections dans les sorties fourn
 section: Manuel CyNSD
 order: 30
 parent: overview
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 
@@ -32,7 +32,7 @@ return session.value().evaluate(mesh.view(), localRotations, skinningPalette,
 
 - Utiliser des quaternions unitaires `(x, y, z, w)` relatifs au parent de chaque os, dans l’ordre du squelette.
 - Les matrices de skinning sont `global(bone) * inverse(bind(bone))`, affines 3×4 en ordre ligne.
-- `MeshView` expose les positions/normales au repos, les tangentes optionnelles et quatre indices/poids d’os par sommet. Les poids sont finis et leur somme vaut un à 0,001 près ; les influences inutilisées ont un poids nul. D’autres poids sont refusés avec `InvalidArgument` et le numéro du sommet. `normalizeSkinWeights`, dans `cynsd/core/skinning.hpp`, prépare des poids sur 8 bits ou réduits à quatre influences.
+- `MeshView` expose les positions/normales au repos, les tangentes optionnelles et 4 ou 8 indices/poids d’os par sommet : la taille des tableaux indique le nombre. Donner les mêmes poids pour le bake et à l’exécution. Les poids sont finis et leur somme vaut un à 0,001 près ; les influences inutilisées ont un poids nul. D’autres poids sont refusés avec `InvalidArgument` et le numéro du sommet. `normalizeSkinWeights`, dans `cynsd/core/skinning.hpp`, prépare des poids sur 8 bits ou réduits à moins d’influences.
 - Conserver le maillage au repos, l’ordre des sommets, le squelette et le skinning du bake. Le chemin CPU utilise les données du demandeur ; les valider avant l’évaluation.
 - Les positions restent dans l’unité du maillage. `metersPerUnit` concerne les métriques et ne convertit pas la géométrie.
 

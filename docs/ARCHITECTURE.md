@@ -65,11 +65,12 @@ of characters of one rig.
 
 ### Skinning and frame
 
-LBS blends the four 3x4 matrices; DQS blends unit dual quaternions aligned to the hemisphere of
-the influence of largest weight (the C++ and Slang code are line-for-line identical, see `include/cynsd/core/math.hpp`,
-`src/core/skinning.cpp`, `shaders/public/cynsd.slang`). Normals are corrected in rest space then
+A vertex has 4 or 8 influences, the same number for the whole mesh, told by the size of its streams
+(`MeshView::influencesPerVertex`). LBS blends their 3x4 matrices; DQS blends unit dual quaternions
+aligned to the hemisphere of the influence of largest weight (the C++ and Slang code are line-for-line
+identical, see `include/cynsd/core/math.hpp`, `src/core/skinning.cpp`, `shaders/public/cynsd.slang`). Normals are corrected in rest space then
 transformed by the blended 3x3; tangents are re-orthogonalised against the new normal (with a
-fallback for degenerate rest tangents), handedness preserved. The four weights of a vertex must sum to
+fallback for degenerate rest tangents), handedness preserved. The weights of a vertex must sum to
 1 within 0.001, otherwise the mesh is refused; `normalizeSkinWeights` prepares 8-bit or truncated weights.
 
 ## Runtime API (`cynsd::vk::VkNsdSession`)
@@ -101,6 +102,10 @@ session->recordOutputBarrier(cmd, VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT
   The host gives it, instead of the session keeping it, because only the host knows which character an
   instance index was in the previous frame. No previous pose = no motion. Mode 1 reads the basis once
   for both poses; Mode 2 evaluates its network twice per vertex.
+* 4 or 8 influences use the same SPIR-V: specialization constant 0 (`kInfluences`, 4 by default) is set by
+  the session, and a mesh with 8 has two rows of indices and of weights per vertex. The 4-influence pipeline
+  does the same arithmetic as without the option; 8 influences cost 32 bytes more per vertex and about
+  0.02 ms more for 16 characters of 50 000 vertices (RTX 3090, `cynsd-bench --influences`).
 * `shaderSource` accepts external SPIR-V (`SpirvLibrary`) when the build uses `CYNSD_EMBED_SPIRV=OFF`.
 
 ### Engine-side inline use

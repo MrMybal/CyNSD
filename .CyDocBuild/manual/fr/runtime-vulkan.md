@@ -5,7 +5,7 @@ description: Enregistrer l’inférence en lot et la déformation dans le comman
 section: Manuel CyNSD
 order: 40
 parent: overview
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 
@@ -21,7 +21,7 @@ if (!created.ok()) return created.status();
 auto session = std::move(created.value());
 ~~~
 
-Ce fragment suppose une fonction renvoyant `Status` et des entrées possédées par le moteur. Toutes les instances d’une session partagent l’asset du personnage. `checkRestMeshCrc` vaut true par défaut ; les poids EMA et la sélection automatique du backend d’inférence sont activés par défaut. Les poids de skinning doivent être finis et de somme un à 0,001 près, sinon la création renvoie `InvalidArgument` : appeler d’abord `cynsd::normalizeSkinWeights` s’ils sont sur 8 bits ou réduits à quatre influences.
+Ce fragment suppose une fonction renvoyant `Status` et des entrées possédées par le moteur. Toutes les instances d’une session partagent l’asset du personnage. `checkRestMeshCrc` vaut true par défaut ; les poids EMA et la sélection automatique du backend d’inférence sont activés par défaut. Le maillage au repos a 4 ou 8 influences de skinning par sommet, d’après la taille de ses tableaux ; 8 prennent 32 octets de plus par sommet, et environ 0,02 ms de plus pour 16 personnages de 50 000 sommets (RTX 3090). Les poids de skinning doivent être finis et de somme un à 0,001 près, sinon la création renvoie `InvalidArgument` : appeler d’abord `cynsd::normalizeSkinWeights` s’ils sont sur 8 bits ou réduits à moins d’influences.
 
 ## Enregistrer une trame {#frame}
 
@@ -77,7 +77,7 @@ L’option double les données par instance et le lot MLP. Le mode PCA lit sa ba
 - `recordInfer` écrit les coefficients du mode 1 et ne fait rien en mode résiduel.
 - `recordDeformPass` consomme ces coefficients ou un buffer `coefficientsOverride` valide, organisé en `[instance][K]` FP32. Avec `previousPositions`, c’est `[instance][2][K]`, courant puis précédent, comme dans `coefficientBuffer()`.
 - `coefficientBuffer()`, `inferBackend()` et `memoryStats()` exposent les coefficients, le backend sélectionné et les coûts en mémoire GPU.
-- Avec `CYNSD_EMBED_SPIRV=OFF`, fournir un `IShaderBinarySource` dans `shaderSource` ; `SpirvLibrary` peut fournir les binaires externes. Les mettre à jour en même temps que la bibliothèque C++ ; `previousPositions` demande `cynsd_deform_previous` ou `cynsd_residual_previous`.
+- Avec `CYNSD_EMBED_SPIRV=OFF`, fournir un `IShaderBinarySource` dans `shaderSource` ; `SpirvLibrary` peut fournir les binaires externes. Les mettre à jour en même temps que la bibliothèque C++ : des programmes plus anciens que la prise en charge des 8 influences liraient mal un tel maillage ; `previousPositions` demande `cynsd_deform_previous` ou `cynsd_residual_previous`.
 - Les moteurs appliquant les corrections dans leur propre passe peuvent écrire `import cynsd;` à partir de `shaders/public/cynsd.slang`. Le module fournit le décodage de base, LBS/DQS et la mise à jour du repère ; il ne remplace pas l’inférence et les buffers du moteur.
 
 La session n’est pas thread-safe. Avec `maxFramesInFlight = 0`, elle possède un slot ; le moteur attend avant de le réutiliser. Voir le [dépannage du runtime](doc:troubleshooting#frames) en cas de scintillement ou d’erreurs de validation.

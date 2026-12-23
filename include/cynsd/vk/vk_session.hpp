@@ -30,6 +30,9 @@
 // tangent float4 (xyz + handedness of the rest tangent). Instances whose slices share a VkBuffer
 // are written by one dispatch. Positions are in the unit of the rest mesh; nothing is normalised.
 //
+// Skin influences. The rest mesh has 4 or 8 per vertex (MeshView::influencesPerVertex). The session sets
+// specialization constant 0 of its programs to that number: one SPIR-V serves both.
+//
 // Previous positions (motion vectors, temporal anti-aliasing). With
 // VkNsdSessionCreateInfo::previousPositions, a pass whose layout has a previousStride also writes, in
 // InstanceOutput::previousPositions, the position of every vertex in the previous pose of its instance.

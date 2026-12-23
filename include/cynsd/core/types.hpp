@@ -70,7 +70,7 @@ enum class DeformerMode : uint32_t {
     PerVertexResidual = 1  // Mode 2: one MLP evaluation per vertex (rest position + pose -> residual)
 };
 
-inline constexpr uint32_t kMaxInfluences = 4u;     // skin influences per vertex
+inline constexpr uint32_t kMaxInfluences = 8u;     // skin influences per vertex: 4 or 8 (isInfluenceCount)
 inline constexpr uint32_t kMaxActiveBones = 10u;   // 6D features per active bone, MLP input <= 64
 inline constexpr uint32_t kMaxPcaModes = 128u;     // MLP output <= 128 (CyNNL kMaxMlpOutputDim)
 // Most vertices of an asset. A Mode 2 file does not grow with its vertex count: this is what keeps a
@@ -79,17 +79,33 @@ inline constexpr uint32_t kMaxPcaModes = 128u;     // MLP output <= 128 (CyNNL k
 inline constexpr uint32_t kMaxVertices = 1u << 24;
 inline constexpr uint32_t kInvalidSlot = 0xFFFFFFFFu;
 
-// Rest-pose mesh as an engine provides it (non-owning views). Skin data: 4 influences per vertex,
-// bone indices into the skeleton, weights summing to 1 (unused influences: weight 0; checked, see
+// Influences a mesh may have per vertex. Weights 5 to 8 double the skin data and the bones read: a mesh
+// without any vertex of more than 4 influences is better given with 4.
+[[nodiscard]] constexpr bool isInfluenceCount(uint32_t influences) noexcept {
+    return influences == 4u || influences == kMaxInfluences;
+}
+
+// Rest-pose mesh as an engine provides it (non-owning views). Skin data: 4 or 8 influences per vertex,
+// the same number for the whole mesh, told by the size of the streams. Bone indices into the skeleton,
+// weights summing to 1 (unused influences: weight 0 and any bone of the skeleton; checked, see
 // checkSkinWeights and normalizeSkinWeights in skinning.hpp).
 struct MeshView {
     std::span<const Vec3> restPositions;
     std::span<const Vec3> restNormals;
     std::span<const Vec4> restTangents;   // optional (xyz tangent, w handedness)
-    std::span<const uint32_t> skinIndices; // 4 per vertex
-    std::span<const float> skinWeights;    // 4 per vertex
+    std::span<const uint32_t> skinIndices; // 4 or 8 per vertex
+    std::span<const float> skinWeights;    // as many
 
     [[nodiscard]] uint32_t vertexCount() const noexcept { return static_cast<uint32_t>(restPositions.size()); }
+    // 4 or 8, from the sizes of the skin streams. 0: they hold something else (such a mesh is refused).
+    [[nodiscard]] uint32_t influencesPerVertex() const noexcept {
+        for (const uint32_t n : {4u, kMaxInfluences}) {
+            if (skinIndices.size() == restPositions.size() * n && skinWeights.size() == skinIndices.size()) {
+                return n;
+            }
+        }
+        return 0u;
+    }
 };
 
 // Owning rest mesh (generator, tests, tools).
@@ -97,8 +113,8 @@ struct RestMesh {
     std::vector<Vec3> positions;
     std::vector<Vec3> normals;
     std::vector<Vec4> tangents;
-    std::vector<uint32_t> skinIndices; // 4 per vertex
-    std::vector<float> skinWeights;    // 4 per vertex
+    std::vector<uint32_t> skinIndices; // 4 or 8 per vertex
+    std::vector<float> skinWeights;    // as many
     std::vector<uint32_t> indices;     // triangle list
 
     [[nodiscard]] uint32_t vertexCount() const noexcept { return static_cast<uint32_t>(positions.size()); }

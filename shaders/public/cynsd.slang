@@ -160,15 +160,15 @@ public float3 cynsdNormalizeOr(float3 a, float3 fallback) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Skinning (4 influences): exactly cynsd::vertexTransform.
+// Skinning (N influences, 4 or 8): exactly cynsd::vertexTransform.
 // ---------------------------------------------------------------------------------------------
-public CynsdAffine cynsdBlendLbs(CynsdBone b[4], float4 w) {
+public CynsdAffine cynsdBlendLbs<let N : int>(CynsdBone b[N], float w[N]) {
     CynsdAffine r;
     r.row0 = float4(0.0);
     r.row1 = float4(0.0);
     r.row2 = float4(0.0);
     [ForceUnroll]
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < N; ++k) {
         float wk = w[k];
         if (wk != 0.0) {
             r.row0 += wk * b[k].row0;
@@ -179,7 +179,7 @@ public CynsdAffine cynsdBlendLbs(CynsdBone b[4], float4 w) {
     return r;
 }
 
-public CynsdAffine cynsdBlendDqs(CynsdBone b[4], float4 w) {
+public CynsdAffine cynsdBlendDqs<let N : int>(CynsdBone b[N], float w[N]) {
     float4 real = float4(0.0);
     float4 dual = float4(0.0);
     // Signs follow the influence of largest weight (the first one of equals): an influence that does
@@ -187,14 +187,14 @@ public CynsdAffine cynsdBlendDqs(CynsdBone b[4], float4 w) {
     float4 pivot = b[0].real;
     float pivotWeight = w[0];
     [ForceUnroll]
-    for (int k = 1; k < 4; ++k) {
+    for (int k = 1; k < N; ++k) {
         if (w[k] > pivotWeight) {
             pivot = b[k].real;
             pivotWeight = w[k];
         }
     }
     [ForceUnroll]
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < N; ++k) {
         float wk = w[k];
         if (wk != 0.0) {
             if (dot(b[k].real, pivot) < 0.0) {
@@ -216,11 +216,73 @@ public CynsdAffine cynsdBlendDqs(CynsdBone b[4], float4 w) {
 }
 
 // b[k] = bone of influence k. The bones of influences without weight are not used.
-public CynsdAffine cynsdVertexTransform(uint skinning, CynsdBone b[4], float4 w) {
+public CynsdAffine cynsdVertexTransform<let N : int>(uint skinning, CynsdBone b[N], float w[N]) {
     if (skinning == CYNSD_SKIN_DQS) {
-        return cynsdBlendDqs(b, w);
+        return cynsdBlendDqs<N>(b, w);
     }
-    return cynsdBlendLbs(b, w);
+    return cynsdBlendLbs<N>(b, w);
+}
+
+// The same with the 4 weights in a vector.
+public CynsdAffine cynsdBlendLbs(CynsdBone b[4], float4 w) {
+    float a[4] = { w.x, w.y, w.z, w.w };
+    return cynsdBlendLbs<4>(b, a);
+}
+
+public CynsdAffine cynsdBlendDqs(CynsdBone b[4], float4 w) {
+    float a[4] = { w.x, w.y, w.z, w.w };
+    return cynsdBlendDqs<4>(b, a);
+}
+
+public CynsdAffine cynsdVertexTransform(uint skinning, CynsdBone b[4], float4 w) {
+    float a[4] = { w.x, w.y, w.z, w.w };
+    return cynsdVertexTransform<4>(skinning, b, a);
+}
+
+// Bones and weights of one vertex. With 4 influences per vertex the second row is not used.
+public struct CynsdSkin {
+    public uint4 bones[2];
+    public float4 weights[2];
+};
+
+// Skin data of a vertex, stored as one row of 4 influences or two (influences 0 to 3, then 4 to 7).
+// `influences`: 4 or 8, best a constant or a specialization constant.
+public CynsdSkin cynsdLoadSkin(StructuredBuffer<uint4> bones, StructuredBuffer<float4> weights, uint influences,
+                               uint vertex) {
+    CynsdSkin s;
+    if (influences == 8u) {
+        s.bones[0] = bones[vertex * 2u];
+        s.bones[1] = bones[vertex * 2u + 1u];
+        s.weights[0] = weights[vertex * 2u];
+        s.weights[1] = weights[vertex * 2u + 1u];
+    } else {
+        s.bones[0] = bones[vertex];
+        s.bones[1] = uint4(0u);
+        s.weights[0] = weights[vertex];
+        s.weights[1] = float4(0.0);
+    }
+    return s;
+}
+
+// Transform of a vertex in the palette that starts at palette[firstBone].
+public CynsdAffine cynsdSkinTransform(uint skinning, uint influences, CynsdSkin s, StructuredBuffer<CynsdBone> palette,
+                                      uint firstBone) {
+    if (influences == 8u) {
+        CynsdBone b[8];
+        float w[8];
+        [ForceUnroll]
+        for (int k = 0; k < 8; ++k) {
+            b[k] = palette[firstBone + s.bones[k / 4][k % 4]];
+            w[k] = s.weights[k / 4][k % 4];
+        }
+        return cynsdVertexTransform<8>(skinning, b, w);
+    }
+    CynsdBone b[4];
+    b[0] = palette[firstBone + s.bones[0].x];
+    b[1] = palette[firstBone + s.bones[0].y];
+    b[2] = palette[firstBone + s.bones[0].z];
+    b[3] = palette[firstBone + s.bones[0].w];
+    return cynsdVertexTransform(skinning, b, s.weights[0]);
 }
 
 // Skinned normal and Gram-Schmidt tangent of corrected rest-space normal / tangent (skinMesh).
@@ -254,7 +316,39 @@ public void cynsdStoreFloat4(RWByteAddressBuffer buf, uint offset, float4 v) {
     buf.Store(offset + 12u, asuint(v.w));
 }
 
-// Skins one vertex with rest-space corrections (dp, dn) and writes the attributes the layout asks for.
+// Moves one vertex with rest-space corrections (dp, dn) by its transform m (cynsdSkinTransform) and
+// writes the attributes the layout asks for.
+public void cynsdTransformAndStore(
+    RWByteAddressBuffer outBuf,
+    uint vertexByte,
+    uint positionOffset,
+    uint normalOffset,
+    uint tangentOffset,
+    CynsdAffine m,
+    float3 restPos,
+    float3 restNrm,
+    float4 restTan,
+    bool hasTangent,
+    float3 dp,
+    float3 dn)
+{
+    if (positionOffset != CYNSD_NO_ATTRIBUTE) {
+        cynsdStoreFloat3(outBuf, vertexByte + positionOffset, cynsdTransformPoint(m, restPos + dp));
+    }
+    bool wantTangent = tangentOffset != CYNSD_NO_ATTRIBUTE && hasTangent;
+    if (normalOffset != CYNSD_NO_ATTRIBUTE || wantTangent) {
+        float3 n = cynsdSkinNormal(m, restNrm, dn);
+        if (normalOffset != CYNSD_NO_ATTRIBUTE) {
+            cynsdStoreFloat3(outBuf, vertexByte + normalOffset, n);
+        }
+        if (wantTangent) {
+            float3 t = cynsdSkinTangent(m, n, restTan.xyz);
+            cynsdStoreFloat4(outBuf, vertexByte + tangentOffset, float4(t, restTan.w));
+        }
+    }
+}
+
+// The same from the 4 bones of the vertex.
 public void cynsdSkinAndStore(
     RWByteAddressBuffer outBuf,
     uint vertexByte,
@@ -271,19 +365,6 @@ public void cynsdSkinAndStore(
     float3 dp,
     float3 dn)
 {
-    CynsdAffine m = cynsdVertexTransform(skinning, b, w);
-    if (positionOffset != CYNSD_NO_ATTRIBUTE) {
-        cynsdStoreFloat3(outBuf, vertexByte + positionOffset, cynsdTransformPoint(m, restPos + dp));
-    }
-    bool wantTangent = tangentOffset != CYNSD_NO_ATTRIBUTE && hasTangent;
-    if (normalOffset != CYNSD_NO_ATTRIBUTE || wantTangent) {
-        float3 n = cynsdSkinNormal(m, restNrm, dn);
-        if (normalOffset != CYNSD_NO_ATTRIBUTE) {
-            cynsdStoreFloat3(outBuf, vertexByte + normalOffset, n);
-        }
-        if (wantTangent) {
-            float3 t = cynsdSkinTangent(m, n, restTan.xyz);
-            cynsdStoreFloat4(outBuf, vertexByte + tangentOffset, float4(t, restTan.w));
-        }
-    }
+    cynsdTransformAndStore(outBuf, vertexByte, positionOffset, normalOffset, tangentOffset,
+                           cynsdVertexTransform(skinning, b, w), restPos, restNrm, restTan, hasTangent, dp, dn);
 }

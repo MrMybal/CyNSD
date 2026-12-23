@@ -32,6 +32,9 @@ import cynsd;
 
 [[vk::push_constant]] CynsdDeformPush pc;
 
+// Influences per vertex, 4 or 8, set by VkNsdSession. With 8, a vertex has two rows of gSkinIdx and gSkinW.
+[vk::constant_id(0)] const uint kInfluences = 4u;
+
 static const uint kGroupSize = 128u;
 groupshared float2 sCoef[CYNSD_INSTANCE_TILE][CYNSD_MAX_MODES + 1u];
 #ifdef CYNSD_PREVIOUS_POSITION
@@ -105,31 +108,21 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     float3 restNrm = float3(gRestNrm[v * 3u], gRestNrm[v * 3u + 1u], gRestNrm[v * 3u + 2u]);
     bool hasTangent = (pc.flags & CYNSD_FLAG_TANGENTS) != 0u;
     float4 restTan = hasTangent ? gRestTan[v] : float4(1.0, 0.0, 0.0, 1.0);
-    uint4 idx = gSkinIdx[v];
-    float4 wts = gSkinW[v];
+    CynsdSkin skin = cynsdLoadSkin(gSkinIdx, gSkinW, kInfluences, v);
 
     [ForceUnroll]
     for (uint j = 0u; j < CYNSD_INSTANCE_TILE; ++j) {
         if (j < tileCount) {
             uint inst = pc.instanceBase + firstLocal + j;
             uint boneBase = inst * pc.boneCount;
-            CynsdBone b[4];
-            b[0] = gBones[boneBase + idx.x];
-            b[1] = gBones[boneBase + idx.y];
-            b[2] = gBones[boneBase + idx.z];
-            b[3] = gBones[boneBase + idx.w];
+            CynsdAffine m = cynsdSkinTransform(pc.skinning, kInfluences, skin, gBones, boneBase);
             uint vertexByte = gInstanceOffsets[inst] + v * pc.stride;
-            cynsdSkinAndStore(gOut, vertexByte, pc.positionOffset, pc.normalOffset, pc.tangentOffset, pc.skinning, b,
-                              wts, restPos, restNrm, restTan, hasTangent, accP[j], accN[j]);
+            cynsdTransformAndStore(gOut, vertexByte, pc.positionOffset, pc.normalOffset, pc.tangentOffset, m, restPos,
+                                   restNrm, restTan, hasTangent, accP[j], accN[j]);
 #ifdef CYNSD_PREVIOUS_POSITION
-            uint previousBase = boneBase + pc.previousBone;
-            b[0] = gBones[previousBase + idx.x];
-            b[1] = gBones[previousBase + idx.y];
-            b[2] = gBones[previousBase + idx.z];
-            b[3] = gBones[previousBase + idx.w];
+            m = cynsdSkinTransform(pc.skinning, kInfluences, skin, gBones, boneBase + pc.previousBone);
             uint previousByte = gInstanceOffsets[pc.previousOffsetBase + inst] + v * pc.previousStride;
-            cynsdStoreFloat3(gOutPrevious, previousByte,
-                             cynsdTransformPoint(cynsdVertexTransform(pc.skinning, b, wts), restPos + accPrevious[j]));
+            cynsdStoreFloat3(gOutPrevious, previousByte, cynsdTransformPoint(m, restPos + accPrevious[j]));
 #endif
         }
     }

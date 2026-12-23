@@ -23,22 +23,24 @@ void computeDualQuats(std::span<const Mat3x4> skin, std::span<DualQuat> out) noe
 
 // Transform of one vertex: LBS = sum w_b M_b, DQS = rigid matrix of the normalised blended dual
 // quaternion (each dual quaternion aligned to the hemisphere of the influence of largest weight).
+// `indices` and `weights` hold `influences` values: 4 or 8.
 [[nodiscard]] Mat3x4 vertexTransform(SkinningMethod method,
-                                     const uint32_t* indices4,
-                                     const float* weights4,
+                                     const uint32_t* indices,
+                                     const float* weights,
                                      std::span<const Mat3x4> skin,
-                                     std::span<const DualQuat> dualQuats) noexcept;
+                                     std::span<const DualQuat> dualQuats,
+                                     uint32_t influences = 4u) noexcept;
 
-// Skin weights (kMaxInfluences per vertex) must be finite and sum to 1 within kSkinWeightTolerance:
+// Skin weights (4 or 8 per vertex) must be finite and sum to 1 within kSkinWeightTolerance:
 // with linear skinning a sum of 0.9 pulls the vertex towards the origin. skinMesh, restSpaceDeltas (hence
 // the baker) and VkNsdSession::create refuse other weights (InvalidArgument, with the first wrong vertex).
 inline constexpr float kSkinWeightTolerance = 1e-3f;
-[[nodiscard]] Status checkSkinWeights(std::span<const float> weights);
+[[nodiscard]] Status checkSkinWeights(std::span<const float> weights, uint32_t influencesPerVertex);
 
 // Divides the weights of every vertex by their sum, for a host whose weights are quantised or were cut
-// down to four influences. A vertex whose weights are not finite or have no positive sum is an error,
+// down to fewer influences. A vertex whose weights are not finite or have no positive sum is an error,
 // and nothing is changed then.
-[[nodiscard]] Status normalizeSkinWeights(std::span<float> weights);
+[[nodiscard]] Status normalizeSkinWeights(std::span<float> weights, uint32_t influencesPerVertex);
 
 // Applies the rule above to every vertex. dp / dn: optional rest-space deltas (empty = none).
 // dualQuats may be empty (computed from `skin` when DQS is used). Runs on CyNNL's executor.

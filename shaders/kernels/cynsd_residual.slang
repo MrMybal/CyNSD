@@ -39,6 +39,9 @@ import cynsd;
 
 [[vk::push_constant]] CynsdResidualPush pc;
 
+// Influences per vertex, 4 or 8, set by VkNsdSession. With 8, a vertex has two rows of gSkinIdx and gSkinW.
+[vk::constant_id(0)] const uint kInfluences = 4u;
+
 // Network of one vertex for the pose features starting at `firstFeature`.
 void residual(float3 restPos, uint firstFeature, out float3 dp, out float3 dn) {
     float inVec[CYNNL_MAX_HIDDEN];
@@ -86,29 +89,19 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 
     bool hasTangent = (pc.flags & CYNSD_FLAG_TANGENTS) != 0u;
     float4 restTan = hasTangent ? gRestTan[v] : float4(1.0, 0.0, 0.0, 1.0);
-    uint4 idx = gSkinIdx[v];
-    float4 wts = gSkinW[v];
+    CynsdSkin skin = cynsdLoadSkin(gSkinIdx, gSkinW, kInfluences, v);
     uint boneBase = inst * pc.boneCount;
-    CynsdBone b[4];
-    b[0] = gBones[boneBase + idx.x];
-    b[1] = gBones[boneBase + idx.y];
-    b[2] = gBones[boneBase + idx.z];
-    b[3] = gBones[boneBase + idx.w];
+    CynsdAffine m = cynsdSkinTransform(pc.skinning, kInfluences, skin, gBones, boneBase);
     uint vertexByte = gInstanceOffsets[inst] + v * pc.stride;
-    cynsdSkinAndStore(gOut, vertexByte, pc.positionOffset, pc.normalOffset, pc.tangentOffset, pc.skinning, b, wts,
-                      restPos, restNrm, restTan, hasTangent, dp, dn);
+    cynsdTransformAndStore(gOut, vertexByte, pc.positionOffset, pc.normalOffset, pc.tangentOffset, m, restPos, restNrm,
+                           restTan, hasTangent, dp, dn);
 #ifdef CYNSD_PREVIOUS_POSITION
     dp = float3(0.0);
     if (slot != CYNSD_INVALID_SLOT) {
         residual(restPos, inst * pc.featureStride + pc.featureDim, dp, dn);
     }
-    uint previousBase = boneBase + pc.previousBone;
-    b[0] = gBones[previousBase + idx.x];
-    b[1] = gBones[previousBase + idx.y];
-    b[2] = gBones[previousBase + idx.z];
-    b[3] = gBones[previousBase + idx.w];
+    m = cynsdSkinTransform(pc.skinning, kInfluences, skin, gBones, boneBase + pc.previousBone);
     uint previousByte = gInstanceOffsets[pc.previousOffsetBase + inst] + v * pc.previousStride;
-    cynsdStoreFloat3(gOutPrevious, previousByte,
-                     cynsdTransformPoint(cynsdVertexTransform(pc.skinning, b, wts), restPos + dp));
+    cynsdStoreFloat3(gOutPrevious, previousByte, cynsdTransformPoint(m, restPos + dp));
 #endif
 }

@@ -5,7 +5,7 @@ description: Choose training settings and supply your own posed ground truth.
 section: CyNSD manual
 order: 20
 parent: overview
-revision: 1
+revision: 2
 ---
 
 
@@ -68,4 +68,4 @@ This function-body example assumes the engine already owns the named mesh, skele
 
 The baker inverse-skins ground truth into rest-space deltas. PCA compresses position deltas and fits normal modes; CyNNL learns the mapping from pose features to coefficients. The basis uses FP16 with row scales. Residual mode learns position/normal deltas per vertex without PCA.
 
-Use held-out poses covering the motion envelope. `validateAsset` returns mean/maximum plain-skinning and CyNSD errors in millimetres. Without validation input the stored metrics remain zero; that is not a measured zero error. Increase pose coverage, modes or training length when the [validation result is poor](doc:troubleshooting#accuracy). Re-bake for a changed rest mesh, skeleton or skinning method.
+Use held-out poses covering the motion envelope. `validateAsset` returns mean/maximum plain-skinning and CyNSD errors in millimetres. Without validation input the stored metrics remain zero; that is not a measured zero error. Increase pose coverage, modes or training length when the [validation result is poor](doc:troubleshooting#accuracy). Re-bake for a changed rest mesh, skeleton, skin weights or skinning method.

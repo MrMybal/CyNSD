@@ -176,3 +176,57 @@ TEST_CASE("bake cpu: DQS, sparse storage and Mode 2 (per-vertex residual)") {
         CHECK(a.metrics.nsdMeanErrorMm * 2.0f < a.metrics.lbsMeanErrorMm);
     }
 }
+
+TEST_CASE("bake cpu: a character with 8 influences per vertex (A1)") {
+    ArmRigSettings rs;
+    rs.targetVertices = 1500u;
+    auto rig = buildArmRig(rs);
+    REQUIRE(rig.ok());
+    const ArmRig& r = rig.value();
+    auto train = bake::makeArmGroundTruth(r, generateArmPoses(r, 120u, 21u, true));
+    auto valid = bake::makeArmGroundTruth(r, generateArmPoses(r, 8u, 4242u, false));
+    REQUIRE(train.ok());
+    REQUIRE(valid.ok());
+    const auto bakeWith = [&](const RestMesh& mesh) {
+        bake::BakeInput in;
+        in.mesh = &mesh;
+        in.skeleton = &r.skeleton;
+        in.activeBones = r.activeBones;
+        in.metersPerUnit = r.metersPerUnit;
+        in.train = &train.value();
+        in.validation = &valid.value();
+        bake::BakeSettings s;
+        s.backend = bake::BakeBackend::Cpu;
+        s.skinning = SkinningMethod::DualQuaternion;
+        s.pcaModes = 16u;
+        s.trainSteps = 300u;
+        auto res = bake::bakeDeformer(in, s);
+        REQUIRE_MESSAGE(res.ok(), res.status().message);
+        return std::move(res.value().asset);
+    };
+    // 4 unused influences: the same asset, bit for bit.
+    const NsdAsset four = bakeWith(r.mesh);
+    const NsdAsset eight = bakeWith(withEightInfluences(r.mesh, false));
+    CHECK(eight.basisPacked == four.basisPacked);
+    CHECK(eight.modeScales == four.modeScales);
+    CHECK(eight.networkBytes == four.networkBytes);
+    CHECK(eight.metrics.nsdMeanErrorMm == four.metrics.nsdMeanErrorMm);
+    // 8 influences that count: the same skinning, hence the same errors.
+    const RestMesh halves = withEightInfluences(r.mesh, true);
+    const NsdAsset cut = bakeWith(halves);
+    CHECK(cut.metrics.lbsMeanErrorMm == doctest::Approx(four.metrics.lbsMeanErrorMm).epsilon(1e-3));
+    CHECK(cut.metrics.nsdMeanErrorMm * 2.0f < cut.metrics.lbsMeanErrorMm);
+    auto session = CpuNsdSession::create(cut);
+    REQUIRE(session.ok());
+    const Pose& pose = valid.value().poses[0];
+    std::vector<Mat3x4> skin(r.skeleton.boneCount());
+    REQUIRE(r.skeleton.computeSkinningMatrices(pose, skin).ok());
+    std::vector<Vec3> a(r.mesh.vertexCount()), b(r.mesh.vertexCount());
+    REQUIRE(session.value().evaluate(halves.view(), pose.localRotations, skin, DeformOutput{a, {}, {}}).ok());
+    REQUIRE(session.value().evaluate(r.mesh.view(), pose.localRotations, skin, DeformOutput{b, {}, {}}).ok());
+    float gap = 0.0f;
+    for (size_t i = 0; i < a.size(); ++i) {
+        gap = std::max(gap, distance(a[i], b[i]));
+    }
+    CHECK(gap < 1e-3f);
+}
