@@ -72,7 +72,10 @@ public:
 
     Result<GpuBuffer> add(const void* data, uint64_t bytes, uint64_t& counter) {
         const uint64_t size = std::max<uint64_t>((bytes + 15u) & ~uint64_t(15u), 16u);
-        auto dev = GpuBuffer::create(ctx_, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        // TRANSFER_SRC: a host can read back coefficientBuffer()
+        auto dev = GpuBuffer::create(ctx_, size,
+                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (!dev.ok()) {
             return dev.status();
